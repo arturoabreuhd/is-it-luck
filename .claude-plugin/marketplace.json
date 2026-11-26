@@ -1,0 +1,14 @@
+{
+  "name": "is-it-luck",
+  "description": "Plain-language overfitting checks for trading backtests.",
+  "owner": {
+    "name": "Emergence"
+  },
+  "plugins": [
+    {
+      "name": "is-it-luck",
+      "source": "./",
+      "description": "Is your backtest luck? A plain-language battery of overfitting tests for Claude Code."
+    }
+  ]
+}

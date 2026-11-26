@@ -1,0 +1,570 @@
+"""Read a backtest CSV into a series of periods (or a matrix of variant series).
+
+Supported shapes (auto-detected, or forced with ``kind``):
+
+* ``returns`` - one row per period: a date column and one return / P&L column.
+  The frequency (daily, weekly, monthly...) is read from the spacing of the dates.
+* ``trades``  - one row per trade (dates repeat, or a trade-list export):
+  trade results are summed by exit day and days without trades are filled
+  with zero.
+* ``equity``  - an equity / balance / NAV column; converted to period returns
+  (e[t] / e[t-1] - 1), or to currency changes with ``equity_as_pnl``.
+* ``wide``    - a date column plus one numeric column per variant you tried.
+  Needed for the overfitting test (CSCV / PBO).
+
+Sharpe, t-stats and signs do not change if every value is multiplied by the
+same constant, so P&L in currency works as long as position size is constant.
+"""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+DATE_EXACT = ["date", "datetime", "date/time", "date time", "time", "timestamp", "day",
+              "exit_time", "exit time", "exit_date", "exit date", "close_time", "close time",
+              "close_date", "closed_at", "close date", "close datetime", "exit datetime"]
+VALUE_EXACT = ["return", "returns", "ret", "daily_return", "daily return", "strategy_return",
+               "pnl", "p&l", "net_pnl", "net pnl", "net p&l", "profit", "net profit",
+               "net_profit", "profit usd", "net p&l usd", "pl", "r"]
+VALUE_HINTS = ["return", "pnl", "p&l", "profit"]
+VALUE_EXCLUDE = ["cum", "run-up", "runup", "drawdown", "max ", "mae", "mfe", "price", "commission"]
+EQUITY_NAMES = ["equity", "balance", "nav", "account_value", "account value",
+                "portfolio_value", "portfolio value", "equity_curve"]
+DATE_FORMATS = ("auto", "ymd", "mdy", "dmy")
+MIN_AUTO_PICK = 10  # same as the PBO minimum: below it, a wide file needs the column to be named
+
+
+class LoadError(ValueError):
+    pass
+
+
+@dataclass
+class Series:
+    values: List[float]
+    dates: Optional[List[dt.date]]
+    label: str
+    kind: str
+    periods_per_year: float
+    notes: List[str] = field(default_factory=list)
+    # Present only for wide files: every variant aligned on the same rows.
+    variants: Optional[Dict[str, List[float]]] = None
+    unit: str = "day"            # what one row is: day, week, month, quarter, year, period
+    named_pick: bool = False     # True when the user chose the variant with --strategy
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"\s+", " ", name.strip().lower())
+
+
+_THOUSANDS = re.compile(r"^[-+(]?\$?\d{1,3}(,\d{3})+(\.\d+)?\)?%?$")
+_DEC_COMMA = re.compile(r"^[-+(]?\$?\d+,\d+([eE][-+]?\d+)?\)?%?$")
+
+
+def detect_decimal_style(texts: Sequence[str]) -> str:
+    """'point' (1,234.5 or 0.5) or 'comma' (0,5). Raises LoadError if a column is unclear."""
+    clean = [t.strip().replace("−", "-").replace(" ", "") for t in texts]
+    with_comma = [t for t in clean if "," in t]
+    if not with_comma:
+        return "point"
+    if all(_THOUSANDS.match(t) for t in with_comma):
+        return "point"
+    if not any("." in t for t in clean) and all(_DEC_COMMA.match(t) for t in with_comma):
+        return "comma"
+    raise LoadError("Some numbers use a comma that is neither a thousands separator nor a decimal comma. "
+                    "Save the file with '.' as the decimal point.")
+
+
+def parse_number(text: str, decimal: str = "point") -> Optional[float]:
+    s = text.strip().replace("−", "-").replace("$", "").replace("%", "")
+    s = s.replace(",", ".") if decimal == "comma" else s.replace(",", "")
+    s = s.replace(" ", "")
+    if s in ("", "-", "nan", "NaN", "null", "None", "NA", "N/A"):
+        return None
+    if s.startswith("(") and s.endswith(")"):  # accounting negative
+        s = "-" + s[1:-1]
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+_SLASH = re.compile(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)")
+_ISO = re.compile(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})")
+_COMPACT = re.compile(r"(\d{4})(\d{2})(\d{2})(?:[ T]|$)")
+SUPPORTED_DATES = ("YYYY-MM-DD (time optional), YYYYMMDD, DD/MM/YYYY or MM/DD/YYYY (also with '.' or '-', "
+                   "and 2-digit years), or epoch seconds/milliseconds")
+
+
+def _year(y: int) -> int:
+    return y if y >= 100 else (2000 + y if y < 70 else 1900 + y)
+
+
+def detect_date_format(texts: Sequence[str]) -> str:
+    """Decide once, for the whole column, how ambiguous a/b/yyyy dates are ordered.
+
+    Returns 'ymd' if dates start with the year, 'dmy' if some first field is > 12,
+    'mdy' if some second field is > 12. Raises LoadError if both happen or if no
+    row settles it.
+    """
+    first_big = second_big = slashed = False
+    for t in texts:
+        m = _SLASH.match(t.strip())
+        if not m:
+            continue
+        if len(m.group(3)) == 2 and "-" in t.strip()[:6]:
+            raise LoadError(f"Dates like '{t.strip()}' could be year-month-day or day-month-year (2-digit "
+                            "year). Pass --date-format ymd or --date-format dmy.")
+        slashed = True
+        a, b = int(m.group(1)), int(m.group(2))
+        first_big |= a > 12
+        second_big |= b > 12
+    if not slashed:
+        return "ymd"
+    if first_big and second_big:
+        raise LoadError("The date column mixes day/month and month/day orders. Fix the file or pass --date-format.")
+    if first_big:
+        return "dmy"
+    if second_big:
+        return "mdy"
+    raise LoadError("Dates like 03/04/2024 are ambiguous (day/month or month/day?) and no row settles it. "
+                    "Pass --date-format dmy or --date-format mdy.")
+
+
+def parse_date(text: str, fmt: str = "auto") -> Optional[dt.date]:
+    """Parse one date. With fmt='auto', a/b/yyyy is read month-first; use
+    ``detect_date_format`` on the whole column to decide instead."""
+    s = text.strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{9,13}(\.\d+)?", s) and not _COMPACT.match(s):  # epoch seconds or milliseconds
+        v = float(s)
+        if v > 1e11:
+            v /= 1000.0
+        return dt.datetime.fromtimestamp(v, tz=dt.timezone.utc).date()
+    m = _ISO.match(s) or _COMPACT.match(s)
+    if m:
+        try:
+            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = _SLASH.match(s)
+    if m and fmt == "ymd" and len(m.group(3)) == 2:        # yy-mm-dd
+        try:
+            return dt.date(_year(int(m.group(1))), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    if m:
+        a, b, y = int(m.group(1)), int(m.group(2)), _year(int(m.group(3)))
+        mo, d = (b, a) if fmt == "dmy" else (a, b)
+        try:
+            return dt.date(y, mo, d)
+        except ValueError:
+            return None
+    return None
+
+
+def _looks_like_date(text: str) -> bool:
+    t = text.strip()
+    return bool(_ISO.match(t) or _SLASH.match(t) or re.fullmatch(r"(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])", t))
+
+
+def _date_column_by_content(rows, headers) -> Optional[str]:
+    """The date-like column; with several (entry and exit), the one named like an exit, else the last."""
+    sample = rows[:50]
+    found = []
+    for h in headers:
+        if not h:
+            continue
+        vals = [str(r.get(h) or "") for r in sample]
+        if vals and sum(_looks_like_date(v) for v in vals) >= 0.8 * len(vals):
+            found.append(h)
+    if not found:
+        return None
+    for h in found:
+        if re.search(r"(?i)exit|salida|close|cierre|sortie|ausstieg|fin\b|end", h):
+            return h
+    return found[-1]
+
+
+def _is_index_column(name: Optional[str], values: Sequence[str]) -> bool:
+    """An unnamed column, or one holding 0, 1, 2, ... (a saved row index)."""
+    n = _norm(name or "")
+    if n in ("", "index", "unnamed: 0", "#", "row", "trade #", "trade") or n.startswith("unnamed:"):
+        return True
+    try:
+        ints = [int(float(v)) for v in values]
+        return len(ints) > 2 and all(b - a == 1 for a, b in zip(ints, ints[1:])) and \
+            all(float(v) == int(float(v)) for v in values)
+    except (ValueError, OverflowError):
+        return False
+
+
+def _find_column(headers: Sequence[str], exact: Sequence[str], hints: Sequence[str] = (),
+                 exclude: Sequence[str] = ()) -> Optional[str]:
+    normed = {h: _norm(h) for h in headers}
+    for want in exact:
+        for h, n in normed.items():
+            if n == want:
+                return h
+    for hint in hints:
+        for h, n in normed.items():
+            if hint in n and not any(x in n for x in exclude):
+                return h
+    return None
+
+
+FREQUENCIES = [  # (max median gap in days, periods per year, unit)
+    (1.5, None, "day"),
+    (10, 52.0, "week"),
+    (45, 12.0, "month"),
+    (120, 4.0, "quarter"),
+    (500, 1.0, "year"),
+]
+
+
+def _irregular(dates: List[dt.date]) -> bool:
+    gaps = sorted((b - a).days for a, b in zip(dates, dates[1:]) if (b - a).days > 0)
+    if len(gaps) < 10:
+        return False
+    med = gaps[len(gaps) // 2]
+    if med <= 1:
+        return False
+    near = sum(1 for g in gaps if abs(g - med) <= max(1, 0.25 * med))
+    return near < 0.8 * len(gaps)
+
+
+def infer_frequency(dates: Optional[List[dt.date]], notes: List[str]) -> Tuple[float, str]:
+    """Periods per year and unit name, from the median gap between consecutive dates."""
+    if not dates:
+        notes.append("No date column found: each row is treated as one trading day (252 per year). "
+                     "If rows are weekly or monthly, pass --periods-per-year 52 or 12.")
+        return 252.0, "day"
+    gaps = sorted((b - a).days for a, b in zip(dates, dates[1:]) if (b - a).days > 0)
+    if not gaps:
+        return 252.0, "day"
+    med = gaps[len(gaps) // 2]
+    for limit, ppy, unit in FREQUENCIES:
+        if med <= limit:
+            if ppy is None:
+                ppy = 365.0 if any(d.weekday() >= 5 for d in dates) else 252.0
+                if ppy == 252.0:
+                    notes.append("Daily rows without weekends: 252 periods per year. For a market that "
+                                 "trades every day, pass --periods-per-year 365.")
+            else:
+                notes.append(f"Rows look {unit}ly (median gap {med} days): {ppy:g} periods per year.")
+            return ppy, unit
+    years = max((dates[-1] - dates[0]).days / 365.25, 1e-9)
+    ppy = len(dates) / years
+    notes.append(f"Irregular dates (median gap {med} days): {ppy:.1f} periods per year from the date range.")
+    return ppy, "period"
+
+
+def _fill_days(by_day: Dict[dt.date, float], weekends: bool) -> Tuple[List[dt.date], List[float]]:
+    start, end = min(by_day), max(by_day)
+    dates, vals = [], []
+    d = start
+    while d <= end:
+        if weekends or d.weekday() < 5:
+            dates.append(d)
+            vals.append(by_day.get(d, 0.0))
+        d += dt.timedelta(days=1)
+    return dates, vals
+
+
+def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
+             value_col: Optional[str] = None, strategy: Optional[str] = None,
+             fill_gaps: bool = True, periods_per_year: Optional[float] = None,
+             date_format: str = "auto", equity_as_pnl: bool = False) -> Series:
+    if date_format not in DATE_FORMATS:
+        raise LoadError(f"--date-format must be one of {DATE_FORMATS}.")
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            sample = fh.read(4096)
+            fh.seek(0)
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            except csv.Error:
+                dialect = csv.excel
+            header = next(csv.reader(fh, dialect=dialect), [])
+            fh.seek(0)
+            rows = list(csv.DictReader(fh, dialect=dialect))
+    except UnicodeDecodeError:
+        raise LoadError(f"{path}: not a UTF-8 text file. Save it as CSV (UTF-8) and try again.") from None
+    except csv.Error as exc:
+        raise LoadError(f"{path}: not a readable CSV file ({exc}).") from None
+    if not rows:
+        raise LoadError(f"{path}: no data rows.")
+    named = [h.strip() for h in header if h and h.strip()]
+    dups = sorted({h for h in named if named.count(h) > 1})
+    if dups:
+        raise LoadError(f"Duplicate column names {dups}: rename them so each column can be told apart.")
+    headers = list(rows[0].keys())
+    notes: List[str] = []
+
+    # Trade-list exports with separate Entry/Exit rows: keep only exits.
+    type_col = _find_column(headers, ["type"])
+    if type_col:
+        cash = [r for r in rows if re.search(r"(?i)balance|deposit|withdraw|credit|transfer|funding|bonus|"
+                                             r"dep[oó]sito|retiro|saldo", str(r.get(type_col, "")))]
+        if cash:
+            notes.append(f"Dropped {len(cash)} rows whose '{type_col}' is a cash movement (balance, deposit, "
+                         "withdrawal, credit...): they are not trading results.")
+            rows = [r for r in rows if r not in cash]
+        exits = [r for r in rows if str(r.get(type_col, "")).strip().lower().startswith("exit")]
+        if exits:
+            notes.append(f"Kept {len(exits)} exit rows from the '{type_col}' column (entry rows ignored).")
+            rows = exits
+            if kind == "auto":
+                kind = "trades"
+
+    lowered = {_norm(h) for h in headers if h}
+    has_result_col = bool(value_col) or any(any(k in n for k in VALUE_HINTS + EQUITY_NAMES) for n in lowered)
+    if not has_result_col and len(lowered & {"open", "high", "low", "close", "adj close", "volume", "price"}) >= 2:
+        raise LoadError("This looks like a file of market prices (open/high/low/close), not the results of a "
+                        "strategy. The checks need the strategy's returns, P&L, trades or equity curve. "
+                        "If a column really holds strategy returns, pass --value-col.")
+
+    dcol = date_col or _find_column(headers, DATE_EXACT, hints=["date", "time"])
+    if not dcol:
+        dcol = _date_column_by_content(rows, headers)
+        if dcol:
+            notes.append(f"Used column '{dcol}' as the date: its values read as dates.")
+    if date_col and date_col not in headers:
+        raise LoadError(f"Date column '{date_col}' not in {headers}.")
+    fmt = date_format
+    if dcol:
+        if fmt == "auto":
+            fmt = detect_date_format([str(r.get(dcol) or "") for r in rows])
+        if fmt in ("dmy", "mdy"):
+            notes.append(f"Dates read as {'day/month/year' if fmt == 'dmy' else 'month/day/year'} "
+                         "for the whole column.")
+
+    dec: Dict[str, str] = {}
+    for h in headers:
+        if h is None or h == dcol:
+            continue
+        try:
+            dec[h] = detect_decimal_style([str(r.get(h) or "") for r in rows])
+        except LoadError:
+            dec[h] = "unclear"
+    numeric_cols = []
+    for h in headers:
+        if h == dcol or h is None or dec.get(h) == "unclear":
+            continue
+        if h != value_col and _is_index_column(h, [str(r.get(h) or "").strip() for r in rows[:200]]):
+            notes.append(f"Ignored column '{h}': it looks like a row number or index, not results.")
+            continue
+        vals = [_num(r, h, dec) for r in rows[:50]]
+        if sum(v is not None for v in vals) >= max(1, int(0.8 * len(vals))):
+            numeric_cols.append(h)
+
+    vcol = value_col
+    if vcol and vcol not in headers:
+        raise LoadError(f"Value column '{vcol}' not in {headers}.")
+    ecol = None
+    if not vcol and kind in ("auto", "equity"):
+        ecol = _find_column(headers, EQUITY_NAMES)
+    if not vcol and kind != "wide":
+        vcol = _find_column(headers, VALUE_EXACT, hints=VALUE_HINTS, exclude=VALUE_EXCLUDE)
+        if vcol and _norm(vcol).endswith("%"):
+            # Prefer a money column over a percent one when both exist.
+            alt = _find_column([h for h in headers if h != vcol], [], hints=VALUE_HINTS,
+                               exclude=VALUE_EXCLUDE + ["%"])
+            vcol = alt or vcol
+
+    hinted = [h for h in numeric_cols if any(k in _norm(h) for k in VALUE_HINTS)
+              and not any(x in _norm(h) for x in VALUE_EXCLUDE)]
+    several = kind == "auto" and not value_col and len(hinted) >= 2 and not any(
+        _norm(h).endswith("%") for h in hinted)
+    if several:
+        notes.append(f"Several result columns ({', '.join(repr(h) for h in hinted)}): read as variants.")
+        return _load_wide(rows, dcol, fmt, hinted, strategy, notes, periods_per_year, dec)
+    if strategy and kind != "wide":
+        if not (not vcol and not ecol and len(numeric_cols) >= 2):
+            raise LoadError("--strategy only applies to a file with one column per variant. To choose a column "
+                            "in this file, use --value-col.")
+    if kind == "wide" or (kind == "auto" and not vcol and not ecol and len(numeric_cols) >= 2):
+        return _load_wide(rows, dcol, fmt, numeric_cols, strategy, notes, periods_per_year, dec)
+
+    if kind == "equity" or (kind == "auto" and ecol and not vcol):
+        col = (vcol if kind == "equity" and vcol else None) or ecol or vcol
+        if not col and kind == "equity" and len(numeric_cols) == 1:
+            col = numeric_cols[0]
+        if not col:
+            raise LoadError("No equity column found; pass --value-col.")
+        dates, vals = _column(rows, dcol, fmt, col, notes, dec)
+        if not equity_as_pnl and all(v > 0 for v in vals):
+            out = [vals[i] / vals[i - 1] - 1 for i in range(1, len(vals))]
+            notes.append(f"Converted equity column '{col}' to period returns (e[t] / e[t-1] - 1).")
+        else:
+            out = [vals[i] - vals[i - 1] for i in range(1, len(vals))]
+            why = "as asked (--equity-as-pnl)" if equity_as_pnl else "because some values are 0 or negative"
+            notes.append(f"Converted equity column '{col}' to currency changes {why}. If the account "
+                         "compounds, these overweight the later periods.")
+        dates = dates[1:] if dates else None
+        ppy, unit = (periods_per_year, "period") if periods_per_year else infer_frequency(dates, notes)
+        return Series(out, dates, col, "equity", ppy, notes, unit=unit)
+
+    if not vcol:
+        if len(numeric_cols) == 1:
+            vcol = numeric_cols[0]
+        else:
+            raise LoadError(f"Could not tell which column holds returns or P&L among {headers}. "
+                            "Pass --value-col.")
+    dates, vals = _column(rows, dcol, fmt, vcol, notes, dec)
+    ignored = [h for h in numeric_cols if h != vcol]
+    if ignored:
+        notes.append(f"Used column '{vcol}'; ignored the other numeric columns: "
+                     f"{', '.join(repr(h) for h in ignored[:8])}{' ...' if len(ignored) > 8 else ''}.")
+
+    repeats = dates is not None and len(set(dates)) < len(dates)
+    irregular = kind == "auto" and not repeats and dates is not None and _irregular(dates)
+    if irregular:
+        notes.append("Dates are irregular (no steady daily, weekly or monthly spacing), so the rows were read as "
+                     "a trade list. If they are returns per period, pass --kind returns.")
+    if kind == "trades" or (kind == "auto" and (repeats or irregular)):
+        if dates is None:
+            raise LoadError("A trade list needs a date column (the exit date of each trade).")
+        by_day: Dict[dt.date, float] = {}
+        for d, v in zip(dates, vals):
+            by_day[d] = by_day.get(d, 0.0) + v
+        weekends = any(d.weekday() >= 5 for d in by_day)
+        n_rows = len(vals)
+        if fill_gaps:
+            dates, vals = _fill_days(by_day, weekends)
+            notes.append(f"{n_rows} rows summed by exit day; days without trades count as 0 "
+                         f"({'all calendar days' if weekends else 'weekdays only'}).")
+            if not weekends:
+                notes.append("No trade closed on a weekend, so weekends were left out (252 per year). "
+                             "For a market that trades every day, pass --periods-per-year 365.")
+            ppy = periods_per_year or (365.0 if weekends else 252.0)
+            unit = "day"
+        else:
+            dates = sorted(by_day)
+            vals = [by_day[d] for d in dates]
+            years = max((dates[-1] - dates[0]).days / 365.25, 1e-9)
+            ppy = periods_per_year or len(dates) / years
+            unit = "trading day"
+            notes.append(f"{n_rows} rows summed by exit day; days without trades left out (--no-fill): "
+                         f"{ppy:.1f} such days per year.")
+        return Series(vals, dates, vcol, "trades", ppy, notes, unit=unit)
+
+    if periods_per_year:
+        ppy, unit = periods_per_year, "period"
+    else:
+        ppy, unit = infer_frequency(dates, notes)
+    return Series(vals, dates, vcol, "returns", ppy, notes, unit=unit)
+
+
+def _num(row, col, dec) -> Optional[float]:
+    style = dec.get(col, "point")
+    if style == "unclear":
+        raise LoadError(f"Column '{col}' uses a comma that is neither a thousands separator nor a decimal "
+                        "comma. Save the file with '.' as the decimal point.")
+    return parse_number(str(row.get(col) or ""), style)
+
+
+def _comma_note(cols, dec, notes):
+    for c in cols:
+        if dec.get(c) == "comma":
+            notes.append(f"Column '{c}' read with a decimal comma (0,5 = 0.5).")
+
+
+def _column(rows, dcol, fmt, vcol, notes, dec):
+    dates: Optional[List[dt.date]] = [] if dcol else None
+    vals: List[float] = []
+    skipped = 0
+    for r in rows:
+        v = _num(r, vcol, dec)
+        d = parse_date(str(r.get(dcol) or ""), fmt) if dcol else None
+        if v is None or (dcol and d is None):
+            skipped += 1
+            continue
+        vals.append(v)
+        if dates is not None:
+            dates.append(d)
+    if skipped:
+        notes.append(f"Skipped {skipped} rows with a missing or unreadable value/date.")
+    if dates is not None:
+        order = sorted(range(len(vals)), key=lambda i: dates[i])
+        dates = [dates[i] for i in order]
+        vals = [vals[i] for i in order]
+    _comma_note([vcol], dec, notes)
+    if dcol and len(vals) < 2:
+        bad_dates = sum(1 for r in rows if parse_date(str(r.get(dcol) or ""), fmt) is None)
+        if bad_dates >= len(rows) - 1:
+            example = next((str(r.get(dcol)) for r in rows if r.get(dcol)), "")
+            raise LoadError(f"Could not read the dates in column '{dcol}' (e.g. '{example}'). Supported: "
+                            f"{SUPPORTED_DATES}.")
+    if len(vals) < 2:
+        raise LoadError(f"Only {len(vals)} usable rows in column '{vcol}': {skipped} rows had a value or "
+                        "date that could not be read.")
+    return dates, vals
+
+
+def _load_wide(rows, dcol, fmt, numeric_cols, strategy, notes, periods_per_year, dec) -> Series:
+    if len(numeric_cols) < 2:
+        raise LoadError("A file of variants needs at least two numeric columns.")
+    dates: Optional[List[dt.date]] = [] if dcol else None
+    cols: Dict[str, List[float]] = {c: [] for c in numeric_cols}
+    skipped = 0
+    for r in rows:
+        vals = [_num(r, c, dec) for c in numeric_cols]
+        d = parse_date(str(r.get(dcol) or ""), fmt) if dcol else None
+        if any(v is None for v in vals) or (dcol and d is None):
+            skipped += 1
+            continue
+        for c, v in zip(numeric_cols, vals):
+            cols[c].append(v)
+        if dates is not None:
+            dates.append(d)
+    if skipped:
+        notes.append(f"Skipped {skipped} rows where some variant had no value.")
+    _comma_note(numeric_cols, dec, notes)
+    n = len(next(iter(cols.values())))
+    if n < 2:
+        raise LoadError("Not enough complete rows in the variants file.")
+    if dates is not None:
+        order = sorted(range(n), key=lambda i: dates[i])
+        dates = [dates[i] for i in order]
+        cols = {c: [v[i] for i in order] for c, v in cols.items()}
+
+    from .stats import sharpe
+    notes.append(f"Read {len(cols)} numeric columns as variants you tried: {', '.join(list(cols)[:6])}"
+                 f"{' ...' if len(cols) > 6 else ''}.")
+    bench = [c for c in cols if re.search(r"(?i)bench|buy.?(and.?)?hold|\bspy\b|index|[ií]ndice|market|mercado|"
+                                          r"referencia|\bb&h\b|\bhodl\b|s&?p.?500|\bqqq\b|nasdaq|\bbtc\b|passive|pasiv|"
+                                          r"\bibex\b|\bdax\b|\bmsci\b|\betf\b", c)]
+    if bench:
+        notes.append(f"Column(s) {', '.join(repr(c) for c in bench)} look like a benchmark, not a variant you "
+                     "tried. To test your strategy against it, pass your strategy minus the benchmark as a "
+                     "single column; to test the strategy alone, pass --value-col.")
+    if len(cols) <= 3:
+        notes.append("If one of these columns is a benchmark or buy-and-hold rather than a variant you "
+                     "tried, re-run with --value-col <your strategy column>.")
+    if not strategy and len(cols) < MIN_AUTO_PICK:
+        raise LoadError(
+            f"This file has {len(cols)} result columns ({', '.join(repr(c) for c in cols)}). With fewer than "
+            f"{MIN_AUTO_PICK}, the tool cannot tell variants you tried from a benchmark, so it will not choose "
+            "one for you. Pass --value-col <your strategy column> to test that column alone, or "
+            "--strategy <column> if all of them are variants you tried.")
+    if strategy:
+        if strategy not in cols:
+            raise LoadError(f"--strategy '{strategy}' is not one of the columns {list(cols)}.")
+        pick = strategy
+        notes.append(f"Testing the variant you named: '{pick}'.")
+    else:
+        pick = max(cols, key=lambda c: sharpe(cols[c]))
+        notes.append(f"Testing '{pick}', the variant with the highest Sharpe of {len(cols)} "
+                     "- exactly the pick-the-best step these tests correct for.")
+    if periods_per_year:
+        ppy, unit = periods_per_year, "period"
+    else:
+        ppy, unit = infer_frequency(dates, notes)
+    return Series(cols[pick], dates, pick, "wide", ppy, notes, variants=cols, unit=unit,
+                  named_pick=bool(strategy))
