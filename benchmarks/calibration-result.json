@@ -533,6 +533,36 @@
    "refused": 0.9375
   },
   {
+   "label": "position column 0/100, 260 weeks",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 1.0
+  },
+  {
+   "label": "position column 0/0.5/1, 260 weeks",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 1.0
+  },
+  {
+   "label": "CSV through the reader: strategy next to a benchmark column",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 1.0
+  },
+  {
    "label": "+1/-1 position column, 260 weeks",
    "trials": 1,
    "worlds": 400,
@@ -547,9 +577,9 @@
    "trials": 20,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.295,
-   "cant_tell": 0.3,
-   "luck": 0.405,
+   "passed": 0.23,
+   "cant_tell": 0.3025,
+   "luck": 0.4675,
    "refused": 0.0
   },
   {
@@ -557,9 +587,9 @@
    "trials": 20,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.0925,
-   "cant_tell": 0.215,
-   "luck": 0.6925,
+   "passed": 0.1075,
+   "cant_tell": 0.2275,
+   "luck": 0.665,
    "refused": 0.0
   },
   {
@@ -567,9 +597,9 @@
    "trials": 100,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.3775,
-   "cant_tell": 0.3375,
-   "luck": 0.285,
+   "passed": 0.3875,
+   "cant_tell": 0.3775,
+   "luck": 0.235,
    "refused": 0.0
   },
   {
@@ -577,9 +607,9 @@
    "trials": 1,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.5825,
-   "cant_tell": 0.0125,
-   "luck": 0.405,
+   "passed": 0.575,
+   "cant_tell": 0.01,
+   "luck": 0.415,
    "refused": 0.0
   },
   {
@@ -588,8 +618,8 @@
    "worlds": 200,
    "zero_edge": true,
    "passed": 0.0,
-   "cant_tell": 0.065,
-   "luck": 0.935,
+   "cant_tell": 0.07,
+   "luck": 0.93,
    "refused": 0.0
   },
   {
@@ -597,8 +627,8 @@
    "trials": 20,
    "worlds": 200,
    "zero_edge": false,
-   "passed": 0.925,
-   "cant_tell": 0.07,
+   "passed": 0.89,
+   "cant_tell": 0.105,
    "luck": 0.005,
    "refused": 0.0
   }

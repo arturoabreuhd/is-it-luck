@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--date-format", choices=["auto", "ymd", "mdy", "dmy"], default="auto",
                    help="Order of a/b/yyyy dates. auto decides once for the whole column and stops "
                         "if the file does not settle it.")
+    p.add_argument("--decimal", choices=["auto", "point", "comma"], default="auto",
+                   help="Decimal style of the numbers. auto decides per column and stops if unclear.")
     p.add_argument("--periods-per-year", type=float, default=None,
                    help="Default: read from the spacing of the dates. Needed when there is no date column.")
     p.add_argument("--strategy", default=None, help="With --kind wide, the variant you chose.")
@@ -95,7 +97,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         series = load_csv(args.csv, kind=args.kind, date_col=args.date_col, value_col=args.value_col,
                           strategy=args.strategy, periods_per_year=args.periods_per_year,
-                          date_format=args.date_format, equity_as_pnl=args.equity_as_pnl)
+                          date_format=args.date_format, equity_as_pnl=args.equity_as_pnl,
+                          decimal=args.decimal)
         report = run_battery(series, trials=args.trials, n_boot=args.n_boot, seed=args.seed)
     except (LoadError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

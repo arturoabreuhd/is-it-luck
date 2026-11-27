@@ -21,7 +21,12 @@ EQUITY_NAMES = ["equity", "balance", "NAV", "account_value", "Portfolio Value"]
 CUMULATIVE_NAMES = ["cum_pnl", "Cumulative P&L", "running_total", "pnl acumulado", "cumret",
                     "Accumulated Profit", "Kumulierter Gewinn"]
 DATE_NAMES = ["date", "Date", "DATE", "datetime", "timestamp", "exit_date", "Close Time", "Fecha", "Datum"]
-CASH_TYPES = ["balance", "Deposit", "withdrawal", "credit", "Transfer", "depósito", "retiro", "Saldo"]
+CASH_TYPES = ["balance", "Deposit", "withdrawal", "Withdraw", "Transfer", "depósito", "retiro", "Saldo"]
+AMBIGUOUS_TYPES = ["credit", "Bonus", "FUNDING", "adjustment", "Correction"]
+BENCH_NAMES = ["benchmark_return", "spy_return", "SPY P&L", "market_return", "buy_and_hold_return", "BTC",
+               "SP500 TR", "indice", "Asset Return", "Nasdaq", "passive"]
+STRATEGY_NAMES = ["strategy", "my_strategy", "Estrategia", "system", "strat_a"]
+COST_NAMES = ["Commission", "Fee", "fees", "Swap", "Funding", "Taxes", "Slippage"]
 
 
 def dates(rng, n, freq, start=None):

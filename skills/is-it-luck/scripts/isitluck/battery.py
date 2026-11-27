@@ -22,8 +22,8 @@ periods T / f, where f is the long-run variance inflation of the mean (AR(1)
 prewhitening + Newey-West Bartlett + variance ratios), floored at 1.
 
 Guards: a series that looks like levels (lag-1 > 0.9 with no change of sign, or
-lag-1 > 0.5 with a unit root by Dickey-Fuller) is refused, and so is a column holding only -1, 0
-and 1 (a position or signal).
+lag-1 > 0.5 with a unit root by Dickey-Fuller) is refused, and so is a column holding 5 distinct
+values or fewer (a position or signal).
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ THRESHOLDS = {
     "absurd_annual_sharpe": 10.0,  # above this the verdict is capped at CAN'T TELL
     "dependence_z": 2.5,           # own choice: residual variance-ratio z above this caps the verdict
     "min_nonzero_periods": 30,     # periods with a result (trades or non-zero returns)
+    "max_signal_values": 5,        # own choice: a column with this many distinct values or fewer is a signal
 }
 
 PASS, WARN, FAIL, NA, INFO = "PASS", "WARN", "FAIL", "N/A", "INFO"
@@ -308,9 +309,10 @@ def _refuse_non_returns(name, x, lag1, kind) -> None:
             "an average. If it is an equity curve, pass --kind equity. If it is a running total of P&L, give "
             "the P&L per period. If it holds overlapping (rolling) returns, give returns per period. If it is "
             "a price, run a backtest first.")
-    if kind != "trades" and set(x) <= {-1.0, 0.0, 1.0}:
+    if kind != "trades" and len(set(x)) <= THRESHOLDS["max_signal_values"]:
         raise ValueError(
-            f"Column '{name}' only holds -1, 0 and 1: it looks like a position or a signal, not returns. "
+            f"Column '{name}' holds only {len(set(x))} distinct values ({', '.join(f'{v:g}' for v in sorted(set(x)))}): "
+            "it looks like a position or a signal, not returns. "
             "Give the strategy's returns or P&L per period. If these are results per trade in R-multiples, "
             "pass them as a trade list with exit dates (--kind trades).")
 

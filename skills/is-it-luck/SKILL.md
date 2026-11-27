@@ -55,7 +55,7 @@ Do **not** use it, or say clearly what it cannot tell, when:
    ```
    If it exits with `error:`, read it: the error names the option that settles what the file left
    open (`--value-col`, `--kind trades`, `--kind wide` with `--strategy`, `--date-format`,
-   `--periods-per-year`, `--equity-as-pnl`). Choose the option from what the user told you or ask
+   `--periods-per-year`, `--decimal`, `--equity-as-pnl`). Choose the option from what the user told you or ask
    them; do not pick one only to get past the error. If the tool refused the column as levels or a
    signal, do not force it through: ask for the results per period.
    Then check the `Series:` line and "How the file was read" against the file: dates, number of

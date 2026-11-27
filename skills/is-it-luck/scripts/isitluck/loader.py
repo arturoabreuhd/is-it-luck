@@ -2,23 +2,32 @@
 
 THE READING RULE. tools/render_docs.py copies it into the README word for word.
 
-The tool reads a file only when the file settles four things by itself, or an option settles them:
+The tool reads a file only when the file settles these things by itself, or an option settles them:
 
 1. **Which column holds the results**: `--value-col`; else the one column named like results
-   (`return`, `pnl`, `p&l`, `profit`...); else the single numeric column. Two or more candidates stop
-   the run. A column named like a cumulative total is not picked. With `--kind wide`, each numeric
-   column is a variant you tried.
+   (`return`, `pnl`, `p&l`, `profit`...); else the single numeric column. A `%` column is set aside
+   when a column of the same name in money exists (`Profit USD` and `Profit %`); any other two
+   candidates stop the run. A column named like a cumulative total is not picked. A column picked this
+   way stops the run when it, or another numeric column, is named like a benchmark or a strategy, when
+   the file also holds prices (except a trade export with a `Type` column), or when the file has cost
+   columns (commission, fee, swap, funding). With `--kind wide`, each numeric column is a variant you
+   tried, and a column named like a benchmark stops the run unless `--strategy` names your variant.
 2. **What one row is**: an equity level if the column is named like equity (`equity`, `balance`,
    `nav`...) or `--kind equity`; a trade if a `Type` column marks exits, if dates repeat, or
-   `--kind trades`; otherwise one period's return or P&L.
-3. **The order of `a/b/yyyy` dates**: decided once for the whole column.
+   `--kind trades`; otherwise one period's return or P&L. In a `Type` column, rows typed exactly as a
+   cash movement (balance, deposit, withdrawal, transfer) are dropped, and rows typed credit, bonus,
+   funding or adjustment stop the run.
+3. **The order of `a/b/yyyy` dates**: decided once for the whole column; dates with a two-digit
+   year always need `--date-format`. **The decimal style**: decided once per column (`0,5` and
+   `1.234,5` are decimal commas); a column that reads both ways, such as `1,250`, stops the run
+   unless `--decimal` settles it.
 4. **The spacing of the rows**: daily, weekly, monthly, quarterly or yearly, from the dates;
    `--periods-per-year` when there is no date column.
 
 When one of them is not settled, the run stops with a one-line error that names the option that
 settles it. Nothing is guessed. Then the result column must look like results per period: a column
-that wanders like a level (a price, an equity curve or a running total) or holds only -1, 0 and 1
-(a position or signal) is refused by ``battery.py``. That last check is statistical; the rows
+that wanders like a level (a price, an equity curve or a running total) or holds 5 distinct values
+or fewer (a position or signal, such as -1/0/1 or 0/100) is refused by ``battery.py``. That last check is statistical; the rows
 "running total", "price column" and "position column" of the calibration give its rates.
 
 Sharpe, t-stats and signs do not change if every value is multiplied by the same
@@ -46,6 +55,17 @@ EQUITY_NAMES = ["equity", "balance", "nav", "account_value", "account value",
 DATE_FORMATS = ("auto", "ymd", "mdy", "dmy")
 MIN_AUTO_PICK = 10  # a variants file with fewer columns needs --strategy
 CUMULATIVE = re.compile(r"(?i)cum|running|accum|acumulad|kumul")
+BENCHMARK = re.compile(r"(?i)bench|buy.?(and.?)?hold|\bspy|index|[ií]ndice|market|mercado|referencia|\bb&h\b|"
+                       r"\bhodl\b|s&?p.?500|\bqqq\b|nasdaq|\bbtc|passive|pasiv|\bibex\b|\bdax\b|\bmsci\b|"
+                       r"\betf\b|asset|underlying|subyacente")
+STRATEGY = re.compile(r"(?i)strat|estrateg|system|sistema")
+COSTS = re.compile(r"(?i)commission|comisi|\bfees?\b|swap|funding|\btax|taxes|slippage")
+PRICES = {"open", "high", "low", "close", "adj close", "adj_close", "price", "last"}
+CASH_TYPES = {"balance", "deposit", "withdraw", "withdrawal", "transfer", "depósito", "deposito", "retiro",
+              "saldo", "dépôt", "einzahlung", "auszahlung"}
+AMBIGUOUS_TYPES = {"credit", "bonus", "funding", "adjustment", "correction"}
+EXIT_WORDS = re.compile(r"(?i)\b(exit|close|closed|salida|cierre)\b")
+ENTRY_WORDS = re.compile(r"(?i)\b(entry|open|entrada|apertura)\b")
 
 
 class LoadError(ValueError):
@@ -77,25 +97,38 @@ def _norm(name: str) -> str:
 
 _THOUSANDS = re.compile(r"^[-+(]?\$?\d{1,3}(,\d{3})+(\.\d+)?\)?%?$")
 _DEC_COMMA = re.compile(r"^[-+(]?\$?\d+,\d+([eE][-+]?\d+)?\)?%?$")
+_EU = re.compile(r"^[-+(]?\$?\d{1,3}(\.\d{3})+(,\d+)?\)?%?$")
+_NUMERICISH = re.compile(r"^[-+(]?\$?[\d.,]+([eE][-+]?\d+)?\)?%?$")
+DECIMALS = ("auto", "point", "comma")
 
 
 def detect_decimal_style(texts: Sequence[str]) -> str:
-    """'point' (1,234.5 or 0.5) or 'comma' (0,5). Raises LoadError if a column is unclear."""
+    """'point' (1,234.5 or 0.5), 'comma' (0,5 or 1.234,5), or 'unclear'.
+
+    'unclear' when a column could be read both ways (every comma value has exactly three digits
+    after it and no value has a '.', e.g. 1,250) or matches neither style."""
     clean = [t.strip().replace("−", "-").replace(" ", "") for t in texts]
+    clean = [t for t in clean if t]
     with_comma = [t for t in clean if "," in t]
     if not with_comma:
         return "point"
-    if all(_THOUSANDS.match(t) for t in with_comma):
+    lead0 = any(re.match(r"^[-+(]?\$?0,", t) for t in with_comma)
+    thousands = not lead0 and all(_THOUSANDS.match(t) for t in with_comma)
+    decimal = not any("." in t for t in clean) and all(_DEC_COMMA.match(t) for t in with_comma)
+    eu = all(_EU.match(t) or _DEC_COMMA.match(t) for t in with_comma) and \
+        all(_EU.match(t) for t in clean if "." in t)
+    if thousands and decimal:
+        return "unclear"
+    if thousands:
         return "point"
-    if not any("." in t for t in clean) and all(_DEC_COMMA.match(t) for t in with_comma):
+    if decimal or eu:
         return "comma"
-    raise LoadError("Some numbers use a comma that is neither a thousands separator nor a decimal comma. "
-                    "Save the file with '.' as the decimal point.")
+    return "unclear"
 
 
 def parse_number(text: str, decimal: str = "point") -> Optional[float]:
     s = text.strip().replace("−", "-").replace("$", "").replace("%", "")
-    s = s.replace(",", ".") if decimal == "comma" else s.replace(",", "")
+    s = s.replace(".", "").replace(",", ".") if decimal == "comma" else s.replace(",", "")
     s = s.replace(" ", "")
     if s in ("", "-", "nan", "NaN", "null", "None", "NA", "N/A"):
         return None
@@ -131,9 +164,9 @@ def detect_date_format(texts: Sequence[str]) -> str:
         m = _SLASH.match(t.strip())
         if not m:
             continue
-        if len(m.group(3)) == 2 and "-" in t.strip()[:6]:
-            raise LoadError(f"Dates like '{t.strip()}' could be year-month-day or day-month-year (2-digit "
-                            "year). Pass --date-format ymd or --date-format dmy.")
+        if len(m.group(3)) == 2:
+            raise LoadError(f"Dates like '{t.strip()}' have a two-digit year, so they could be year-month-day, "
+                            "day-month-year or month-day-year. Pass --date-format ymd, dmy or mdy.")
         slashed = True
         a, b = int(m.group(1)), int(m.group(2))
         first_big |= a > 12
@@ -313,7 +346,9 @@ def _read_rows(path: str):
 def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
              value_col: Optional[str] = None, strategy: Optional[str] = None,
              periods_per_year: Optional[float] = None, date_format: str = "auto",
-             equity_as_pnl: bool = False) -> Series:
+             equity_as_pnl: bool = False, decimal: str = "auto") -> Series:
+    if decimal not in DECIMALS:
+        raise LoadError(f"--decimal must be one of {DECIMALS}.")
     if date_format not in DATE_FORMATS:
         raise LoadError(f"--date-format must be one of {DATE_FORMATS}.")
     if kind not in ("auto", "returns", "trades", "equity", "wide"):
@@ -336,17 +371,29 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
 
     # Trade-list exports: drop cash movements, keep only exit rows.
     type_col = _find_column(headers, ["type"])
+    trade_export = False
     if type_col:
-        cash = [r for r in rows if re.search(r"(?i)balance|deposit|withdraw|credit|transfer|funding|bonus|"
-                                             r"dep[oó]sito|retiro|saldo", str(r.get(type_col) or ""))]
+        types = [str(r.get(type_col) or "").strip().lower() for r in rows]
+        unsure = sorted({t for t in types if t in AMBIGUOUS_TYPES})
+        if unsure:
+            raise LoadError(f"Rows typed {unsure} in column '{type_col}' may be cash (a broker credit or bonus) or "
+                            "trading results (a funding payment). Retype them in the file as 'deposit' to drop them, "
+                            "or as the trade they belong to to keep them.")
+        cash = [r for r, t in zip(rows, types) if t in CASH_TYPES]
         if cash:
             notes.append(f"Dropped {len(cash)} rows whose '{type_col}' is a cash movement (balance, deposit, "
-                         "withdrawal, credit...): they are not trading results.")
-            rows = [r for r in rows if r not in cash]
-        exits = [r for r in rows if str(r.get(type_col) or "").strip().lower().startswith("exit")]
+                         "withdrawal, transfer): they are not trading results.")
+            rows = [r for r, t in zip(rows, types) if t not in CASH_TYPES]
+            types = [t for t in types if t not in CASH_TYPES]
+        exits = [r for r, t in zip(rows, types) if EXIT_WORDS.search(t)]
+        entries = [t for t in types if ENTRY_WORDS.search(t)]
+        if entries and not exits:
+            raise LoadError(f"Column '{type_col}' marks entry rows but no row reads as an exit (exit, close). "
+                            "Keep one row per trade, with its exit date and P&L.")
         if exits:
             notes.append(f"Kept {len(exits)} exit rows from the '{type_col}' column (entry rows ignored).")
             rows = exits
+            trade_export = True
             if kind == "auto":
                 kind = "trades"
         if not rows:
@@ -380,10 +427,13 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
     for h in headers:
         if h == dcol:
             continue
-        try:
-            dec[h] = detect_decimal_style([str(r.get(h) or "") for r in rows])
-        except LoadError:
-            dec[h] = "unclear"
+        texts = [str(r.get(h) or "") for r in rows]
+        dec[h] = decimal if decimal != "auto" else detect_decimal_style(texts)
+        filled = [t.strip() for t in texts if t.strip()]
+        if dec[h] == "unclear" and filled and sum(bool(_NUMERICISH.match(t.replace(" ", ""))) for t in filled) \
+                >= 0.8 * len(filled) and h != date_col:
+            raise LoadError(f"Column '{h}' holds numbers whose decimal style is unclear (e.g. '{filled[0]}': is the "
+                            "comma a decimal or a thousands separator?). Pass --decimal point or --decimal comma.")
     numeric_cols = []
     for h in headers:
         if h == dcol or dec.get(h) == "unclear":
@@ -407,8 +457,10 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
         cands = [h for h in numeric_cols if _norm(h) in VALUE_EXACT or (
             any(k in _norm(h) for k in VALUE_HINTS) and not any(x in _norm(h) for x in VALUE_EXCLUDE))]
         cands = [h for h in cands if not CUMULATIVE.search(h)]
-        money = [h for h in cands if not _norm(h).endswith("%")]
-        cands = money or cands
+        # "Profit USD" and "Profit %" are one result in two units: the % twin is set aside.
+        base = lambda h: re.sub(r"(?i)[\s_(]*(%|usd|eur|\$|pct|percent)[\s)]*", "", h).strip().lower()  # noqa: E731
+        money = {base(h) for h in cands if not _norm(h).endswith("%")}
+        cands = [h for h in cands if not (_norm(h).endswith("%") and base(h) in money)]
         equity = [h for h in numeric_cols if _norm(h) in EQUITY_NAMES and not CUMULATIVE.search(h)]
         if len(cands) >= 2:
             raise LoadError(f"Several columns are named like results ({_show(cands)}). "
@@ -421,7 +473,7 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
             if kind == "auto":
                 kind = "equity"
         elif len(equity) > 1:
-            raise LoadError(f"Several equity columns ({', '.join(repr(h) for h in equity)}). Pass --value-col.")
+            raise LoadError(f"Several equity columns ({_show(equity)}). Pass --value-col.")
         else:
             usable = [h for h in numeric_cols if not CUMULATIVE.search(h)]
             if len(usable) == 1:
@@ -432,6 +484,23 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
             else:
                 raise LoadError(f"Could not tell which column holds returns or P&L among {_show(headers)}. Pass "
                                 "--value-col COL, or --kind wide if each numeric column is a variant you tried.")
+        others = [h for h in numeric_cols if h != vcol]
+        if BENCHMARK.search(vcol):
+            raise LoadError(f"Column '{vcol}' is named like a benchmark or the market, not a strategy. Pass "
+                            "--value-col with your strategy's result column.")
+        odd = [h for h in others if BENCHMARK.search(h) or STRATEGY.search(h)]
+        if odd:
+            raise LoadError(f"The file also has {_show(odd)}, named like a benchmark or a strategy, so "
+                            f"'{vcol}' may not be your strategy's result. Pass --value-col COL.")
+        prices = [h for h in others if _norm(h) in PRICES]
+        if prices and not trade_export:
+            raise LoadError(f"The file holds prices ({_show(prices)}) next to '{vcol}', so '{vcol}' may be the "
+                            "asset's return rather than the strategy's. Pass --value-col COL.")
+        costs = [h for h in others if COSTS.search(h)]
+        if costs:
+            raise LoadError(f"The file has cost columns ({_show(costs)}) next to '{vcol}'. The tool tests one "
+                            "column: add the costs into a net P&L column and pass it with --value-col, or pass "
+                            f"--value-col '{vcol}' to test the gross result knowingly.")
     if CUMULATIVE.search(vcol) and not value_col:
         raise LoadError(f"Column '{vcol}' is named like a cumulative total. Give the result of each period or "
                         "trade, not the running total.")
@@ -571,9 +640,10 @@ def _load_wide(rows, dcol, fmt, numeric_cols, strategy, notes, periods_per_year,
     from .stats import sharpe
     notes.append(f"Read {len(cols)} numeric columns as variants you tried: {', '.join(list(cols)[:6])}"
                  f"{' ...' if len(cols) > 6 else ''}.")
-    bench = [c for c in cols if re.search(r"(?i)bench|buy.?(and.?)?hold|\bspy\b|index|[ií]ndice|market|mercado|"
-                                          r"referencia|\bb&h\b|\bhodl\b|s&?p.?500|\bqqq\b|nasdaq|\bbtc\b|passive|pasiv|"
-                                          r"\bibex\b|\bdax\b|\bmsci\b|\betf\b", c)]
+    bench = [c for c in cols if BENCHMARK.search(c)]
+    if bench and not strategy:
+        raise LoadError(f"Column(s) {_show(bench)} look like a benchmark, not a variant you tried. Remove them "
+                        "from the file of variants, or name your variant with --strategy.")
     if bench:
         notes.append(f"Column(s) {', '.join(repr(c) for c in bench)} look like a benchmark, not a variant you "
                      "tried. To test your strategy against it, pass your strategy minus the benchmark as a "

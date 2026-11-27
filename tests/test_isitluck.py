@@ -392,6 +392,8 @@ def test_level_series_is_refused(tmp_path, header):
     p = _write(tmp_path, "lv.csv", f"date,{header}\n" +
                "".join(f"{d.isoformat()},{v:.4f}\n" for d, v in zip(days, _random_walk())))
     out = _cli(p, "--trials", "30", "--n-boot", "100")
+    assert out.returncode == 2 and ("looks like levels" in out.stderr or "benchmark" in out.stderr)
+    out = _cli(p, "--trials", "30", "--n-boot", "100", "--value-col", header)
     assert out.returncode == 2 and "looks like levels" in out.stderr
 
 

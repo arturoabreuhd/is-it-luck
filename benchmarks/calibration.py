@@ -206,14 +206,18 @@ def via_reader(kind):
         try:
             with open(name, "w", newline="") as fh:
                 w = csv.writer(fh, delimiter=";" if kind == "monthly-eu" else ",")
-                if kind == "monthly-eu":
+                if kind == "benchmark":
+                    w.writerow(["date", "strategy", "benchmark_return"])
+                    for d in _dates(1000, "weekday"):
+                        w.writerow([d.isoformat(), f"{r.gauss(0, VOL):.6f}", f"{r.gauss(mu_for(0.7), VOL):.6f}"])
+                elif kind == "monthly-eu":
                     best = max(([r.gauss(0, 0.04) for _ in range(120)] for _ in range(20)), key=sharpe)
                     w.writerow(["Fecha", "Rendimiento"])
                     for d, v in zip(_dates(120, "month"), best):
                         w.writerow([d.strftime("%d/%m/%Y"), f"{v:.6f}".replace(".", ",")])
                 else:
                     _write_trades(w, r)
-            return load_csv(name) if kind == "monthly-eu" else load_csv(name, kind="trades")
+            return load_csv(name, kind="trades") if kind == "trades" else load_csv(name)
         finally:
             os.unlink(name)
     return gen
@@ -298,6 +302,13 @@ SCENARIOS = [
                       None, "pnl", "returns", 52.0, unit="week"), 20, False),
     ("price column (random walk), 60 months",
      lambda r: Series(price_walk(r, 60), None, "close", "returns", 12.0, unit="month"), 1, False),
+    ("position column 0/100, 260 weeks",
+     lambda r: Series([100.0 * (v > 0) for v in signal(r, 260, 0.9)], None, "position", "returns", 52.0,
+                      unit="week"), 1, False),
+    ("position column 0/0.5/1, 260 weeks",
+     lambda r: Series([r.choice((0.5, 1.0)) * (v > 0) for v in signal(r, 260, 0.9)], None, "position", "returns",
+                      52.0, unit="week"), 1, False),
+    ("CSV through the reader: strategy next to a benchmark column", via_reader("benchmark"), 1, False),
     ("+1/-1 position column, 260 weeks",
      lambda r: Series(signal(r, 260, 0.9), None, "signal", "returns", 52.0, unit="week"), 1, False),
     # real edges (power)

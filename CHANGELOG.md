@@ -33,6 +33,25 @@ another patch:
   monthly AR(1), and two rows that write a CSV and load it through the reader.
 - Errors from bad options are one line, like every other error.
 
+## Pre-release, review round 4 (one blind review of the redesign)
+
+All five blocking findings were in the file reader; each now stops with a one-line error:
+- A column picked automatically stops the run when it, or another numeric column, is named like a
+  benchmark or a strategy, when the file also holds prices (outside a trade export), or when it has
+  cost columns (commission, fee, swap, funding). In a file of variants, a benchmark-named column stops
+  the run unless `--strategy` names the variant.
+- A column with 5 distinct values or fewer is refused as a position or signal (it was only -1/0/1).
+- Decimal style: `1.234,56` is read as a decimal comma; a column that reads both ways (`1,250`) stops
+  unless the new `--decimal` option settles it.
+- `Type` rows: only exact cash types (balance, deposit, withdrawal, transfer) are dropped; credit,
+  bonus, funding and adjustment stop the run; an exit or close word anywhere marks an exit row; entry
+  rows without exits stop.
+- The `%` exception is written into the rule: a `%` column is set aside only when a money column of
+  the same name exists.
+- Dates with a two-digit year always need `--date-format`.
+- Calibration rows added: 0/100 and 0/0.5/1 position columns, and a strategy next to a benchmark
+  column read through the file reader.
+
 ## Pre-release, review round 3
 
 - Slow serial dependence is now detected, not only corrected: when the returns left after removing an
