@@ -669,7 +669,7 @@ def test_cash_rows_in_a_trade_list_are_dropped(tmp_path):
 def test_five_trades_are_too_few(tmp_path):
     p = _write(tmp_path, "five.csv", "exit_date,pnl\n2024-01-05,120\n2024-01-05,60\n2024-02-01,95\n"
                                      "2024-03-08,130\n2024-04-02,110\n")
-    out = _cli(p, "--trials", "1")
+    out = _cli(p, "--trials", "1", "--kind", "trades")
     assert out.returncode == 2 and "too few" in out.stderr
 
 

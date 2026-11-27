@@ -276,6 +276,13 @@ def test_claim_spacing_is_read_from_dates_or_stops(tmp_path):
             load_csv(p)
         assert load_csv(p, kind="trades").kind == "trades"
         assert load_csv(p, kind="returns", periods_per_year=100).periods_per_year == 100
+    for i in range(20):  # steady gaps that are not a regular frequency
+        gap = rng.choice([2, 3, 4, 12, 14, 15, 20, 45, 60, 180])
+        ds = [dt.date(2015, 1, 5) + dt.timedelta(days=gap * k) for k in range(rng.randrange(40, 150))]
+        p = gen.write(str(tmp_path / f"gap{i}.csv"), ["date", "pnl"], [[d.isoformat(), f"{rng.gauss(0, 1):.3f}"]
+                                                                       for d in ds])
+        with pytest.raises(LoadError, match="irregular"):
+            load_csv(p)
 
 
 def test_claim_no_date_column_stops(tmp_path):
@@ -345,7 +352,7 @@ def test_claim_price_files_are_refused(tmp_path):
 
 
 def test_claim_signal_columns_are_refused(tmp_path):
-    """A column holding 5 distinct values or fewer (a position or signal) is refused, except in trade lists."""
+    """A column holding 10 distinct values or fewer (a position or signal) is refused, except in trade lists."""
     rng = random.Random(115)
     for i in range(60):
         scale = rng.choice([1, 2, 100, 0.5, 0.01, 1000])
@@ -436,8 +443,8 @@ def test_claim_cash_rows_are_dropped(tmp_path):
 
 
 def test_claim_ambiguous_row_types_stop(tmp_path):
-    """Rows typed credit, bonus, funding or adjustment stop the run; types that only contain such a word
-    (Credit Spread) are trades; entry rows without any exit row stop; an exit word anywhere marks an exit."""
+    """Cells that read like a cash movement (credit, bonus, funding, deposit... in any column) stop the run;
+    Credit Spread is a trade; entry rows without any exit row stop; an exit word anywhere marks an exit."""
     rng = random.Random(123)
     for i in range(30):
         p, t = gen.trades_file(rng, str(tmp_path), i, with_type=True)
@@ -447,7 +454,7 @@ def test_claim_ambiguous_row_types_stop(tmp_path):
         cells[1] = rng.choice(gen.AMBIGUOUS_TYPES)
         rows[k] = ",".join(cells)
         open(p, "w").write("\n".join(rows) + "\n")
-        with pytest.raises(LoadError, match="Retype"):
+        with pytest.raises(LoadError, match="cash movement"):
             load_csv(p)
     for i in range(15):
         d, rows = dt.date(2020, 1, 6), []
@@ -462,37 +469,47 @@ def test_claim_ambiguous_row_types_stop(tmp_path):
             load_csv(p)
         both = []
         for r in rows:
-            both += [[r[0], "Long Entry", r[2]], [r[0], rng.choice(["Long Exit", "Exit long", "close"]), r[2]]]
+            both += [[r[0], rng.choice(["Long Entry", "Entry_Long", "Opening"]), r[2]],
+                     [r[0], rng.choice(["Long Exit", "Exit_Long", "ExitLong", "close", "Closing", "Ausstieg"]), r[2]]]
         p = gen.write(str(tmp_path / f"le{i}.csv"), ["Date", "Type", "P&L"], both)
         s = load_csv(p)
         assert sum(s.values) == pytest.approx(sum(float(r[2]) for r in rows), abs=0.05 * len(rows))
 
 
-def test_claim_benchmark_strategy_price_and_cost_columns_stop(tmp_path):
-    """An automatically picked result column stops the run when it, or another numeric column, is named
-    like a benchmark or a strategy, when the file also holds prices (except a trade export with a Type
-    column), or when the file has cost columns; --value-col settles it."""
+def test_claim_one_numeric_column_or_stop(tmp_path):
+    """The tool picks the result column by itself only when the file has a single numeric column (date,
+    row-index and cumulative columns aside); two or more stop the run, and --value-col settles it. A picked
+    column named like a benchmark or a position stops; a result-named column that cannot be read as
+    numbers stops. In a file of variants, a benchmark-named column stops unless --strategy names one."""
     rng = random.Random(124)
+    extras = gen.BENCH_NAMES + gen.STRATEGY_NAMES + gen.COST_NAMES + ["close", "Price", "qty", "Size", "model",
+                                                                     "returns", "Volume", "position", "x", "Notes2"]
     for i in range(60):
         ds = gen.dates(rng, 150, "weekdays")
-        case = i % 4
         res = rng.choice(gen.RESULT_NAMES)
-        if case == 0:
-            header, match = ["date", rng.choice(gen.BENCH_NAMES)], "benchmark"
-        elif case == 1:
-            header, match = ["date", res, rng.choice(gen.BENCH_NAMES + gen.STRATEGY_NAMES)], "benchmark or a strategy|Several"
-        elif case == 2:
-            header, match = ["date", rng.choice(["close", "Price", "Adj Close", "open"]), res], "prices"
-        else:
-            header, match = ["date", res] + rng.sample(gen.COST_NAMES, rng.randrange(1, 3)), "cost columns"
-        if any(gen.CUMULATIVE_NAMES[0] == h for h in header) or len(set(header)) < len(header):
-            continue
+        header = ["date", res] + rng.sample([e for e in extras if e != res], rng.randrange(1, 4))
         rows = [[d.isoformat()] + [f"{rng.gauss(0, 1):.4f}" for _ in header[1:]] for d in ds]
-        p = gen.write(str(tmp_path / f"b{i}.csv"), header, rows)
-        with pytest.raises(LoadError, match=match):
+        p = gen.write(str(tmp_path / f"n{i}.csv"), header, rows)
+        with pytest.raises(LoadError, match="numeric columns|market prices"):
             load_csv(p)
-        assert load_csv(p, value_col=header[-1 if case == 2 else 1]).label in header
-    for i in range(10):  # wide: a benchmark-named column stops unless --strategy names the variant
+        try:
+            assert load_csv(p, value_col=res).label == res
+        except LoadError as exc:
+            assert "market prices" in str(exc)
+    for i in range(30):
+        ds = gen.dates(rng, 150, "weekdays")
+        name = rng.choice(gen.BENCH_NAMES + ["position", "qty", "Size", "signal", "Contracts", "weight"])
+        p = gen.write(str(tmp_path / f"s{i}.csv"), ["date", name],
+                      [[d.isoformat(), f"{rng.gauss(0, 1):.4f}"] for d in ds])
+        with pytest.raises(LoadError, match="benchmark|position"):
+            load_csv(p)
+        res = rng.choice(gen.RESULT_NAMES)
+        fmt = rng.choice(["{:.2f} pts", "~{:.2f}", "{:.2f}*", "approx {:.2f}"])
+        p = gen.write(str(tmp_path / f"u{i}.csv"), ["date", res, "qty"],
+                      [[d.isoformat(), fmt.format(rng.gauss(0, 9)), str(rng.randrange(1, 9))] for d in ds])
+        with pytest.raises(LoadError, match="cannot be read as numbers"):
+            load_csv(p)
+    for i in range(10):
         p, _ = gen.wide_file(rng, str(tmp_path), 100 + i)
         rows = open(p).read().splitlines()
         rows = [rows[0] + "," + rng.choice(gen.BENCH_NAMES)] + [r + f",{rng.gauss(0.001, 0.01):.5f}" for r in rows[1:]]
@@ -503,24 +520,25 @@ def test_claim_benchmark_strategy_price_and_cost_columns_stop(tmp_path):
         assert load_csv(p, kind="wide", strategy=name).label == name
 
 
-def test_claim_percent_twin_is_set_aside(tmp_path):
-    """A % column is set aside when a column of the same name in money exists; any other two candidates
-    stop the run."""
-    rng = random.Random(125)
-    for i in range(30):
-        base = rng.choice(["Profit", "Net P&L", "P&L", "Return"])
-        twin = rng.random() < 0.5
-        money, pctc = f"{base} {rng.choice(['USD', 'EUR', '$'])}", f"{base} %" if twin else f"{rng.choice(['Profit', 'Return', 'pnl'])}x %"
+def test_claim_currency_formats_are_read(tmp_path):
+    """Currency signs and codes, apostrophes and narrow spaces are dropped from numbers; 1.250 and 1,250
+    without other clues stop unless --decimal."""
+    rng = random.Random(127)
+    for i in range(40):
         ds = gen.dates(rng, 120, "weekdays")
-        p = gen.write(str(tmp_path / f"pc{i}.csv"), ["date", money, pctc],
-                      [[d.isoformat(), f"{rng.gauss(0, 50):.2f}", f"{rng.gauss(0, 1):.3f}"] for d in ds])
-        if twin:
-            assert load_csv(p).label == money
-        else:
-            with pytest.raises(LoadError, match="Several columns"):
-                load_csv(p)
-
-
+        vals = [round(rng.gauss(0, 900), 2) for _ in ds]
+        style = rng.choice(["{:.2f} €", "€{:.2f}", "{:.2f} USD", "${:,.2f}", "{:,.2f}".replace(",", "'"), "USD {:.2f}"])
+        txt = [style.format(v) if "'" not in style else f"{v:,.2f}".replace(",", "'") for v in vals]
+        p = gen.write(str(tmp_path / f"cur{i}.csv"), ["date", "pnl"], [[d.isoformat(), t] for d, t in zip(ds, txt)])
+        assert load_csv(p).values == pytest.approx(vals)
+    for i in range(10):
+        ds = gen.dates(rng, 120, "weekdays")
+        vals = [rng.randrange(1000, 9999) * rng.choice([-1, 1]) for _ in ds]
+        p = gen.write(str(tmp_path / f"eu{i}.csv"), ["date", "pnl"], [[d.isoformat(), f"{v:,}".replace(",", ".")]
+                                                                      for d, v in zip(ds, vals)])
+        with pytest.raises(LoadError, match="--decimal"):
+            load_csv(p)
+        assert load_csv(p, decimal="comma").values == pytest.approx(vals)
 def test_claim_decimal_style_is_decided_or_stops(tmp_path):
     """The decimal style is decided once per column (0,5 and 1.234,5 are decimal commas); a column that
     reads both ways, such as 1,250, stops the run unless --decimal settles it."""
@@ -616,17 +634,21 @@ CLAIMS = {
     "The report names them under \"Not tested\" every time": test_claim_every_report_lists_what_was_not_tested,
     "It never sees your rules, code, costs": test_claim_every_report_lists_what_was_not_tested,
     "Two or more candidates stop": test_claim_several_result_columns_stop,
-    "A column named like a cumulative total is not picked": test_claim_cumulative_names_are_not_picked,
     "When one of them is not settled, the run stops": test_claim_nothing_is_guessed,
     "Nothing is guessed": test_claim_nothing_is_guessed,
     "The tool reads a file only when the file settles these things": test_claim_nothing_is_guessed,
-    "dates with a two-digit\n   year always need `--date-format`": test_claim_two_digit_years_need_date_format,
-    "any other two\n   candidates stop the run": test_claim_percent_twin_is_set_aside,
-    "A column picked this\n   way stops the run": test_claim_benchmark_strategy_price_and_cost_columns_stop,
-    "a column named like a benchmark stops the run unless `--strategy`": test_claim_benchmark_strategy_price_and_cost_columns_stop,
-    "funding or adjustment stop the run": test_claim_ambiguous_row_types_stop,
-    "stops the run\n   unless `--decimal` settles it": test_claim_decimal_style_is_decided_or_stops,
-    "or fewer (a position or signal, such as -1/0/1 or 0/100) is refused": test_claim_signal_columns_are_refused,
+    "year always need `--date-format`": test_claim_two_digit_years_need_date_format,
+    "Two or more numeric columns stop the run": test_claim_one_numeric_column_or_stop,
+    "the reader picks a column by itself only when": test_claim_one_numeric_column_or_stop,
+    "values cannot be read as numbers stops the run": test_claim_one_numeric_column_or_stop,
+    "Repeated dates outside a trade export stop the run": test_claim_ambiguous_row_types_stop,
+    "the run stops if that is not clear": test_claim_ambiguous_row_types_stop,
+    "any other spacing stops the run": test_claim_spacing_is_read_from_dates_or_stops,
+    "currency signs and codes, apostrophes and\n   narrow spaces are dropped": test_claim_currency_formats_are_read,
+    "bonus, interest...) stops the run": test_claim_ambiguous_row_types_stop,
+    "a column named like a benchmark stops the run\n   unless `--strategy`": test_claim_one_numeric_column_or_stop,
+    "unless `--decimal` settles it": test_claim_decimal_style_is_decided_or_stops,
+    "(a position or signal, such as -1/0/1 or 0/100) is refused": test_claim_signal_columns_are_refused,
     "Unnamed columns and columns holding 0, 1, 2": test_claim_index_columns_are_ignored,
     "Duplicate column names stop the run": test_claim_duplicate_columns_stop,
     "only exit rows are kept when there are any": test_claim_ambiguous_row_types_stop,

@@ -563,6 +563,16 @@
    "refused": 1.0
   },
   {
+   "label": "CSV through the reader: P&L in euros next to a quantity column",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 1.0
+  },
+  {
    "label": "+1/-1 position column, 260 weeks",
    "trials": 1,
    "worlds": 400,
@@ -577,9 +587,9 @@
    "trials": 20,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.23,
-   "cant_tell": 0.3025,
-   "luck": 0.4675,
+   "passed": 0.2775,
+   "cant_tell": 0.2975,
+   "luck": 0.425,
    "refused": 0.0
   },
   {
@@ -587,9 +597,9 @@
    "trials": 20,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.1075,
-   "cant_tell": 0.2275,
-   "luck": 0.665,
+   "passed": 0.09,
+   "cant_tell": 0.2325,
+   "luck": 0.6775,
    "refused": 0.0
   },
   {
@@ -597,9 +607,9 @@
    "trials": 100,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.3875,
-   "cant_tell": 0.3775,
-   "luck": 0.235,
+   "passed": 0.365,
+   "cant_tell": 0.3625,
+   "luck": 0.2725,
    "refused": 0.0
   },
   {
@@ -607,9 +617,9 @@
    "trials": 1,
    "worlds": 400,
    "zero_edge": false,
-   "passed": 0.575,
-   "cant_tell": 0.01,
-   "luck": 0.415,
+   "passed": 0.625,
+   "cant_tell": 0.03,
+   "luck": 0.345,
    "refused": 0.0
   },
   {
@@ -618,8 +628,8 @@
    "worlds": 200,
    "zero_edge": true,
    "passed": 0.0,
-   "cant_tell": 0.07,
-   "luck": 0.93,
+   "cant_tell": 0.035,
+   "luck": 0.965,
    "refused": 0.0
   },
   {
@@ -627,9 +637,9 @@
    "trials": 20,
    "worlds": 200,
    "zero_edge": false,
-   "passed": 0.89,
-   "cant_tell": 0.105,
-   "luck": 0.005,
+   "passed": 0.915,
+   "cant_tell": 0.07,
+   "luck": 0.015,
    "refused": 0.0
   }
  ]

@@ -210,6 +210,11 @@ def via_reader(kind):
                     w.writerow(["date", "strategy", "benchmark_return"])
                     for d in _dates(1000, "weekday"):
                         w.writerow([d.isoformat(), f"{r.gauss(0, VOL):.6f}", f"{r.gauss(mu_for(0.7), VOL):.6f}"])
+                elif kind == "euro-qty":
+                    best = max(([r.gauss(0, 50) for _ in range(1000)] for _ in range(20)), key=sharpe)
+                    w.writerow(["date", "qty", "profit"])
+                    for d, v in zip(_dates(1000, "weekday"), best):
+                        w.writerow([d.isoformat(), r.choice((1, 2, 3, 4, 5, -1, -2)), f"{v:.2f} €"])
                 elif kind == "monthly-eu":
                     best = max(([r.gauss(0, 0.04) for _ in range(120)] for _ in range(20)), key=sharpe)
                     w.writerow(["Fecha", "Rendimiento"])
@@ -309,6 +314,7 @@ SCENARIOS = [
      lambda r: Series([r.choice((0.5, 1.0)) * (v > 0) for v in signal(r, 260, 0.9)], None, "position", "returns",
                       52.0, unit="week"), 1, False),
     ("CSV through the reader: strategy next to a benchmark column", via_reader("benchmark"), 1, False),
+    ("CSV through the reader: P&L in euros next to a quantity column", via_reader("euro-qty"), 20, False),
     ("+1/-1 position column, 260 weeks",
      lambda r: Series(signal(r, 260, 0.9), None, "signal", "returns", 52.0, unit="week"), 1, False),
     # real edges (power)

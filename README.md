@@ -38,7 +38,7 @@ false pass. These are the shapes where that happened most often (full table belo
 | mean regimes, 0.5% switch, one series | 1 | **15.8%** | 400 |
 | slow drift phi 0.99, 2%, one series | 1 | **10.2%** | 400 |
 
-On the other 43 zero-edge rows of the table the false-pass rate was at most **9.5%** ("63-day moving average + 6x noise"). On independent noise with an honest N of 20 (rows "noise, iid": daily, weekly and monthly) it was at most **1.0%**.
+On the other 44 zero-edge rows of the table the false-pass rate was at most **9.5%** ("63-day moving average + 6x noise"). On independent noise with an honest N of 20 (rows "noise, iid": daily, weekly and monthly) it was at most **1.0%**.
 <!-- worst:end -->
 
 These are not bugs that a patch removes: deposits, rare losses that have not happened yet, market
@@ -85,30 +85,33 @@ of N tries that had no edge?
 <!-- rule:start -->
 The tool reads a file only when the file settles these things by itself, or an option settles them:
 
-1. **Which column holds the results**: `--value-col`; else the one column named like results
-   (`return`, `pnl`, `p&l`, `profit`...); else the single numeric column. A `%` column is set aside
-   when a column of the same name in money exists (`Profit USD` and `Profit %`); any other two
-   candidates stop the run. A column named like a cumulative total is not picked. A column picked this
-   way stops the run when it, or another numeric column, is named like a benchmark or a strategy, when
-   the file also holds prices (except a trade export with a `Type` column), or when the file has cost
-   columns (commission, fee, swap, funding). With `--kind wide`, each numeric column is a variant you
-   tried, and a column named like a benchmark stops the run unless `--strategy` names your variant.
+1. **Which column holds the results**: `--value-col`; else the single numeric column of the file
+   (date, row-index and cumulative-total columns aside). Two or more numeric columns stop the run.
+   A column named like a result whose values cannot be read as numbers stops the run, and so does a
+   picked column named like a benchmark or a position (size, quantity, signal). With `--kind wide`,
+   each numeric column is a variant you tried, and a column named like a benchmark stops the run
+   unless `--strategy` names your variant.
 2. **What one row is**: an equity level if the column is named like equity (`equity`, `balance`,
-   `nav`...) or `--kind equity`; a trade if a `Type` column marks exits, if dates repeat, or
-   `--kind trades`; otherwise one period's return or P&L. In a `Type` column, rows typed exactly as a
-   cash movement (balance, deposit, withdrawal, transfer) are dropped, and rows typed credit, bonus,
-   funding or adjustment stop the run.
-3. **The order of `a/b/yyyy` dates**: decided once for the whole column; dates with a two-digit
-   year always need `--date-format`. **The decimal style**: decided once per column (`0,5` and
-   `1.234,5` are decimal commas); a column that reads both ways, such as `1,250`, stops the run
-   unless `--decimal` settles it.
-4. **The spacing of the rows**: daily, weekly, monthly, quarterly or yearly, from the dates;
+   `nav`...) or `--kind equity`; a trade if a `Type` column marks exits or `--kind trades`; otherwise
+   one period's return or P&L. Repeated dates outside a trade export stop the run. In a `Type`
+   column, rows typed exactly as a cash movement (balance, deposit, withdrawal, transfer) are
+   dropped; any other cell that reads like a cash movement (deposit, transfer, funding, credit,
+   bonus, interest...) stops the run.
+3. **Dates and numbers**: when several columns hold dates, the one named like an exit is used, and
+   the run stops if that is not clear. The order of `a/b/yyyy` dates is decided once for the whole
+   column; dates with a two-digit year always need `--date-format`. The decimal style is decided once
+   per column (`0,5` and `1.234,5` are decimal commas; currency signs and codes, apostrophes and
+   narrow spaces are dropped); a column that reads both ways, such as `1,250` or `1.250`, stops the
+   run unless `--decimal` settles it.
+4. **The spacing of the rows**: daily, weekly (a median gap of 5 to 9 days), monthly (26 to 35),
+   quarterly (85 to 95) or yearly (355 to 370), from the dates; any other spacing stops the run;
    `--periods-per-year` when there is no date column.
 
 When one of them is not settled, the run stops with a one-line error that names the option that
 settles it. Nothing is guessed. Then the result column must look like results per period: a column
-that wanders like a level (a price, an equity curve or a running total) or holds 5 distinct values
-or fewer (a position or signal, such as -1/0/1 or 0/100) is refused. That last check is statistical; the rows
+that wanders like a level (a price, an equity curve or a running total) or, outside trade lists,
+holds 10 distinct values or fewer (a position or signal, such as -1/0/1 or 0/100) is refused by
+``battery.py``. That last check is statistical; the rows
 "running total", "price column" and "position column" of the calibration give its rates.
 <!-- rule:end -->
 
@@ -280,6 +283,7 @@ not analyse. The two "CSV through the reader" rows write a file and load it with
 | +1/-1 position column, 260 weeks | 1 | 400 | **0.0%** | 0.0% | 0.0% | 100.0% |
 | 21-day moving average + equal noise | 20 | 400 | **0.0%** | 10.0% | 90.0% | 0.0% |
 | 63-day moving average + 3x noise | 20 | 400 | **0.0%** | 22.2% | 77.8% | 0.0% |
+| CSV through the reader: P&L in euros next to a quantity column | 20 | 400 | **0.0%** | 0.0% | 0.0% | 100.0% |
 | CSV through the reader: strategy next to a benchmark column | 1 | 400 | **0.0%** | 0.0% | 0.0% | 100.0% |
 | CSV through the reader: trade list, irregular exit dates | 20 | 400 | **0.0%** | 3.8% | 96.2% | 0.0% |
 | noise, 126-day overlapping, 1000 days | 20 | 400 | **0.0%** | 17.5% | 5.2% | 77.2% |
@@ -294,15 +298,15 @@ not analyse. The two "CSV through the reader" rows write a file and load it with
 | price column (random walk), 60 months | 1 | 400 | **0.0%** | 6.2% | 0.0% | 93.8% |
 | running total of best of 20, 1000 days | 20 | 400 | **0.0%** | 2.2% | 0.0% | 97.8% |
 | running total of best of 20, 260 weeks | 20 | 400 | **0.0%** | 1.5% | 0.0% | 98.5% |
-| variants file: noise, 20 variants | 20 | 200 | **0.0%** | 7.0% | 93.0% | 0.0% |
+| variants file: noise, 20 variants | 20 | 200 | **0.0%** | 3.5% | 96.5% | 0.0% |
 
 | Real edge (DID NOT FAIL is the right answer) | N declared | Worlds | DID NOT FAIL | CAN'T TELL | NOT DISTINGUISHABLE | REFUSED |
 |---|---|---|---|---|---|---|
-| edge 1.5, iid, 1000 days | 20 | 400 | **23.0%** | 30.2% | 46.8% | 0.0% |
-| edge 1.5, AR(1) 0.3, 1000 days | 20 | 400 | **10.8%** | 22.8% | 66.5% | 0.0% |
-| edge 2.0 among 100, iid, 1000 days | 100 | 400 | **38.8%** | 37.8% | 23.5% | 0.0% |
-| edge 1.0, one series, 1000 days | 1 | 400 | **57.5%** | 1.0% | 41.5% | 0.0% |
-| variants file: plateau of edge 2.5 | 20 | 200 | **89.0%** | 10.5% | 0.5% | 0.0% |
+| edge 1.5, iid, 1000 days | 20 | 400 | **27.8%** | 29.8% | 42.5% | 0.0% |
+| edge 1.5, AR(1) 0.3, 1000 days | 20 | 400 | **9.0%** | 23.2% | 67.8% | 0.0% |
+| edge 2.0 among 100, iid, 1000 days | 100 | 400 | **36.5%** | 36.2% | 27.3% | 0.0% |
+| edge 1.0, one series, 1000 days | 1 | 400 | **62.5%** | 3.0% | 34.5% | 0.0% |
+| variants file: plateau of edge 2.5 | 20 | 200 | **91.5%** | 7.0% | 1.5% | 0.0% |
 
 Rule of three: with 200 worlds, 0.0% means below about 1.5% and 400 worlds, 0.0% means below about 0.8%.
 <!-- calibration:end -->
@@ -330,7 +334,9 @@ The attacks found by the blind reviews, with their measured sizes and the tests 
 Every sentence of this README, `SKILL.md` and `ATTACKS.md` that says *never*, *always*, *every*,
 *only*, *refuses* or *stops* is listed in [`tests/test_claims.py`](tests/test_claims.py) with a test
 that runs it on generated files (many shapes, not a few hand-picked ones); the test suite fails if
-such a sentence has no entry. The numbers in the generated blocks of this README and in `ATTACKS.md`
+such a sentence has no entry. The generators draw column names and labels from lists in the tests, so a
+synonym outside those lists is not covered; that is why the reader picks a column by itself only when
+the file has a single numeric one. The numbers in the generated blocks of this README and in `ATTACKS.md`
 are written by `tools/render_docs.py` from `benchmarks/calibration-result.json` and from real runs,
 and `check.sh` fails if they differ.
 

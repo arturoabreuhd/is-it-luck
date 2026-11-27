@@ -22,8 +22,8 @@ periods T / f, where f is the long-run variance inflation of the mean (AR(1)
 prewhitening + Newey-West Bartlett + variance ratios), floored at 1.
 
 Guards: a series that looks like levels (lag-1 > 0.9 with no change of sign, or
-lag-1 > 0.5 with a unit root by Dickey-Fuller) is refused, and so is a column holding 5 distinct
-values or fewer (a position or signal).
+lag-1 > 0.5 with a unit root by Dickey-Fuller) is refused, and so is a column holding 10 distinct
+values or fewer (a position or signal) outside trade lists.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ THRESHOLDS = {
     "absurd_annual_sharpe": 10.0,  # above this the verdict is capped at CAN'T TELL
     "dependence_z": 2.5,           # own choice: residual variance-ratio z above this caps the verdict
     "min_nonzero_periods": 30,     # periods with a result (trades or non-zero returns)
-    "max_signal_values": 5,        # own choice: a column with this many distinct values or fewer is a signal
+    "max_signal_values": 10,       # own choice: outside trade lists, this many distinct values or fewer is a signal
 }
 
 PASS, WARN, FAIL, NA, INFO = "PASS", "WARN", "FAIL", "N/A", "INFO"

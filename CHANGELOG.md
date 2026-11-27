@@ -33,6 +33,25 @@ another patch:
   monthly AR(1), and two rows that write a CSV and load it through the reader.
 - Errors from bad options are one line, like every other error.
 
+## Pre-release, review round 5 (blind review of the round-4 fixes, with generated exports)
+
+The six blocking findings were again in the file reader, each one synonym away from a round-4 fix.
+The reader now accepts less instead of knowing more names:
+- It picks the result column by itself only when the file has a single numeric column (date, index
+  and cumulative columns aside). Any other file needs `--value-col` (or `--kind wide`). This replaces
+  the lists of benchmark, strategy, price and cost names next to the result.
+- A result-named column whose values cannot be read stops the run; currency signs and codes,
+  apostrophe and narrow-space thousands are read; `1.250` without other clues stops unless `--decimal`.
+- Any cell in any column that reads like a cash movement (deposit, transfer, funding, credit, bonus,
+  interest...) stops the run, except rows typed exactly balance, deposit, withdrawal or transfer in a
+  `Type` column, which are dropped.
+- Repeated dates outside a trade export stop the run (no more long-format panels summed by day).
+- Several date columns: the one named like an exit is used, otherwise the run stops.
+- Frequencies need a median gap inside a band (weekly 5-9 days, monthly 26-35, ...); other spacings stop.
+- Positions: 10 distinct values or fewer are refused outside trade lists (was 5); a picked column
+  named like a position or size stops the run.
+- Exit and entry words match inside labels (`Exit_Long`, `Closing`, `Ausstieg`).
+
 ## Pre-release, review round 4 (one blind review of the redesign)
 
 All five blocking findings were in the file reader; each now stops with a one-line error:
