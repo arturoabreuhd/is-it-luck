@@ -81,4 +81,8 @@ Do **not** use it, or say clearly what it cannot tell, when:
   `scripts/isitluck/battery.py` (`THRESHOLDS`).
 - This is a statistics check, not investment advice. Do not tell the user to trade or not trade.
 - Do not call the verdict a probability of luck.
-- The overfitting test (PBO) and the bootstrap range are information: they do not vote.
+- The overfitting test (PBO), the bootstrap range, the minimum track record, the held-out period
+  (`--holdout-from`) and the trade count are information: they do not vote. If the user has data the
+  strategy was not built on, pass its first date with `--holdout-from` and report that part apart.
+- The tool is for prepared files (a date and one net result column). If the user hands a raw broker
+  export, build that file with them (net of costs, no deposits) and say what you did.

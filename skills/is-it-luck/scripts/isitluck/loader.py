@@ -93,6 +93,11 @@ class Series:
     variants: Optional[Dict[str, List[float]]] = None
     unit: str = "day"            # what one row is: day, week, month, quarter, year, period
     named_pick: bool = False     # True when the user chose the variant with --strategy
+    trades_per_period: Optional[List[int]] = None   # trade lists only: trades that closed on each row
+
+    @property
+    def n_trades(self) -> Optional[int]:
+        return sum(self.trades_per_period) if self.trades_per_period is not None else None
 
 
 def _show(cols: Sequence[str], k: int = 8) -> str:
@@ -565,8 +570,10 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
         if dates is None:
             raise LoadError("A trade list needs a date column (the exit date of each trade).")
         by_day: Dict[dt.date, float] = {}
+        count: Dict[dt.date, int] = {}
         for d, v in zip(dates, vals):
             by_day[d] = by_day.get(d, 0.0) + v
+            count[d] = count.get(d, 0) + 1
         weekends = any(d.weekday() >= 5 for d in by_day)
         n_rows = len(vals)
         dates, vals = _fill_days(by_day, weekends)
@@ -579,7 +586,8 @@ def load_csv(path: str, kind: str = "auto", date_col: Optional[str] = None,
             if not weekends:
                 notes.append("No trade closed on a weekend, so weekends were left out (252 per year). "
                              "For a market that trades every day, pass --periods-per-year 365.")
-        return Series(vals, dates, vcol, "trades", ppy, notes, unit="day")
+        return Series(vals, dates, vcol, "trades", ppy, notes, unit="day",
+                      trades_per_period=[count.get(d, 0) for d in dates])
 
     if repeats:
         raise LoadError("Dates repeat, so the rows are not one per period. If each row is a trade, pass "

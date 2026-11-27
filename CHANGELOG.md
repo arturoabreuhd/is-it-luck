@@ -33,6 +33,16 @@ another patch:
   monthly AR(1), and two rows that write a CSV and load it through the reader.
 - Errors from bad options are one line, like every other error.
 
+## Pre-release, breadth additions after round 5 (information only; none votes)
+
+- `--holdout-from DATE`: the checks run on the rows before DATE; the rows from DATE on are reported
+  apart (annual Sharpe, t with the serial correction, number of periods).
+- Trade lists report how many trades are behind the days; fewer than 100 trades get a warning.
+- Minimum track record length (Bailey & López de Prado 2012, eq. 13) for 95% confidence that the Sharpe
+  is above zero; the tests reproduce the paper's two worked examples (59.895 months; 2.73 years).
+- README: the tool is for prepared files, not raw broker exports; White's Reality Check and Hansen SPA
+  are named as missing, with the round-5 reviewer's measurement marked as theirs.
+
 ## Pre-release, review round 5 (blind review of the round-4 fixes, with generated exports)
 
 The six blocking findings were again in the file reader, each one synonym away from a round-4 fix.

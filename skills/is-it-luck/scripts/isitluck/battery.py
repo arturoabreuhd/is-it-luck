@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Dict, List, Optional
 
 from . import stats as st
@@ -51,6 +51,7 @@ THRESHOLDS = {
     "absurd_annual_sharpe": 10.0,  # above this the verdict is capped at CAN'T TELL
     "dependence_z": 2.5,           # own choice: residual variance-ratio z above this caps the verdict
     "min_nonzero_periods": 30,     # periods with a result (trades or non-zero returns)
+    "min_trades_warning": 100,     # own choice: fewer trades get a warning (does not change the verdict)
     "max_signal_values": 10,       # own choice: outside trade lists, this many distinct values or fewer is a signal
 }
 
@@ -107,6 +108,9 @@ class Report:
     checks: List[Check]
     notes: List[str]
     not_tested: List[str]
+    n_trades: Optional[int] = None
+    min_track_record: Optional[Dict[str, object]] = None
+    holdout: Optional[Dict[str, object]] = None
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)
@@ -317,8 +321,63 @@ def _refuse_non_returns(name, x, lag1, kind) -> None:
             "pass them as a trade list with exit dates (--kind trades).")
 
 
+def min_track_record(x, ppy, unit, f) -> Dict[str, object]:
+    """Minimum Track Record Length (Bailey & Lopez de Prado 2012, eq. 13): periods needed for 95%
+    confidence that the true Sharpe is above zero, at the observed Sharpe, skew and kurtosis, assuming
+    independent periods and ignoring the number of tries. Information only; it does not vote."""
+    sr = st.sharpe(x)
+    sk, ku = st.skew_kurt(x)
+    need = st.min_track_record_length(sr, sk, ku, 0.0, 0.95)
+    out = {"periods": need, "have": len(x), "with_serial_correction": need * f if need and f > 1.1 else None}
+    if need is None:
+        out["plain"] = ("Minimum track record (Bailey & Lopez de Prado 2012): none, because the Sharpe is not above "
+                        "zero. Shown for information; it does not vote.")
+        return out
+    plain = (f"Minimum track record (Bailey & Lopez de Prado 2012): at this Sharpe, skew and kurtosis, about "
+             f"{math.ceil(need):,} {_plural(unit)} give 95% confidence that the Sharpe is above zero "
+             f"({len(x):,} here). It assumes independent periods and ignores the number of tries, so it is "
+             "a floor, not a target.")
+    if out["with_serial_correction"]:
+        plain += (f" With this tool's serial-correlation factor ({f:.1f}) it would be about "
+                  f"{math.ceil(need * f):,}.")
+    out["plain"] = plain + " Shown for information; it does not vote."
+    return out
+
+
+def holdout_report(x, dates, ppy, unit, start) -> Dict[str, object]:
+    n = len(x)
+    sr = st.sharpe(x) if n > 1 else 0.0
+    f = st.variance_inflation(x)[0] if n >= 8 else 1.0
+    t = sr * math.sqrt(n / f) if n > 1 else 0.0
+    plain = (f"Held out from {start}: {n:,} {_plural(unit)} ({dates[0].isoformat()} -> {dates[-1].isoformat()}), "
+             f"annual Sharpe {_ann(sr, ppy):.2f}, t {t:.2f}, total {sum(x):.4g}. These rows are not in the checks "
+             "above; this is shown for information and does not vote. It is out of sample only if the strategy "
+             "was built without looking at them.")
+    if n < 30:
+        plain += f" With {n} periods it says little."
+    return {"from": start, "n_obs": n, "annual_sharpe": _ann(sr, ppy), "t_stat": t, "total": sum(x),
+            "variance_inflation": f, "plain": plain}
+
+
 def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000,
-                seed: int = 7) -> Report:
+                seed: int = 7, holdout_from=None) -> Report:
+    holdout = None
+    if holdout_from is not None:
+        if not series.dates:
+            raise ValueError("--holdout-from needs a date column.")
+        cut = next((i for i, d in enumerate(series.dates) if d >= holdout_from), len(series.dates))
+        if cut == len(series.dates) or cut == 0:
+            raise ValueError(f"--holdout-from {holdout_from.isoformat()} leaves no rows on one side "
+                             f"(dates run {series.dates[0].isoformat()} -> {series.dates[-1].isoformat()}).")
+        h_vals, h_dates = series.values[cut:], series.dates[cut:]
+        tpp = series.trades_per_period
+        series = replace(series, values=series.values[:cut], dates=series.dates[:cut],
+                         trades_per_period=tpp[:cut] if tpp is not None else None,
+                         variants={k: v[:cut] for k, v in series.variants.items()} if series.variants else None,
+                         notes=list(series.notes) + [f"The checks use the rows before {holdout_from.isoformat()} "
+                                                     f"({cut:,}); {len(h_vals):,} rows from that date on are "
+                                                     "held out (--holdout-from)."])
+        holdout = holdout_report(h_vals, h_dates, series.periods_per_year, series.unit, holdout_from.isoformat())
     x = series.values
     ppy = series.periods_per_year
     unit = series.unit
@@ -365,6 +424,9 @@ def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000
               "lags": lags, "effective_periods": t_eff}
     k = default_top_k(len(x))
     notes = list(series.notes)
+    if series.n_trades is not None and series.n_trades < THRESHOLDS["min_trades_warning"]:
+        notes.append(f"Only {series.n_trades} trades. Fewer than {THRESHOLDS['min_trades_warning']} trades is thin "
+                     "for any Sharpe-based check, whatever the verdict says.")
     ann_sr = _ann(st.sharpe(x), ppy)
     absurd = abs(ann_sr) > THRESHOLDS["absurd_annual_sharpe"]
     if absurd:
@@ -398,7 +460,8 @@ def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000
         periods_per_year=ppy, trials=trials, trials_declared=declared,
         annual_sharpe=ann_sr, annual_mean=st.mean(x) * ppy, total=sum(x),
         serial=serial, verdict=verdict, verdict_plain=plain, checks=checks,
-        notes=notes, not_tested=list(NOT_TESTED))
+        notes=notes, not_tested=list(NOT_TESTED), n_trades=series.n_trades,
+        min_track_record=min_track_record(x, ppy, unit, f), holdout=holdout)
 
 
 def _verdict(checks: List[Check], trials: int, declared: bool):

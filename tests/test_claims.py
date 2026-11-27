@@ -26,6 +26,7 @@ from isitluck import stats as st  # noqa: E402
 from isitluck.battery import (FAIL, LUCK, NOT_TESTED, PASS, SURVIVED, THRESHOLDS, UNSURE, VERDICTS,  # noqa: E402
                               WARN, _verdict, run_battery)
 from isitluck.loader import LoadError, Series, load_csv  # noqa: E402
+from dataclasses import replace  # noqa: E402
 
 SEVERITY = {LUCK: 0, UNSURE: 1, SURVIVED: 2}
 
@@ -564,6 +565,70 @@ def test_claim_decimal_style_is_decided_or_stops(tmp_path):
             assert load_csv(p).values == pytest.approx([round(v, 2) for v in vals], abs=0.006)
 
 
+def test_claim_min_track_record_matches_the_paper():
+    """Minimum track record (Bailey & Lopez de Prado 2012, eq. 13) reproduces the paper's two worked
+    examples, equals the length at which PSR(0) is 95% on generated series, and does not vote."""
+    # Appendix A.3: monthly SR 2/sqrt(12), skew -0.72, kurtosis 5.78, benchmark 1/sqrt(12) -> 59.895 months.
+    assert st.min_track_record_length(2 / 12 ** 0.5, -0.72, 5.78, 1 / 12 ** 0.5, 0.95) == pytest.approx(59.895, abs=1e-3)
+    # Section 5: daily IID Normal, annual Sharpe 2 against 1 -> 2.73 years.
+    assert st.min_track_record_length(2 / 252 ** 0.5, 0, 3, 1 / 252 ** 0.5, 0.95) / 252 == pytest.approx(2.73, abs=0.005)
+    rng = random.Random(128)
+    for i in range(40):
+        x = gen.returns(rng, rng.randrange(60, 800), rng.choice([0.5, 1.0, 2.0, 4.0]), 252)
+        r = run_battery(Series(x, None, "x", "returns", 252.0), trials=rng.choice([1, 20]), n_boot=100)
+        m = r.min_track_record
+        sk, ku = st.skew_kurt(x)
+        if m["periods"] is None:
+            assert st.sharpe(x) <= 0
+            continue
+        assert st.probabilistic_sharpe(st.sharpe(x), m["periods"], sk, ku, 0.0) == pytest.approx(0.95, abs=1e-9)
+        assert "does not vote" in m["plain"]
+        assert _verdict(r.checks, r.trials, True)[0] in VERDICTS
+
+
+def test_claim_holdout_does_not_vote(tmp_path):
+    """--holdout-from runs the checks on the rows before the date and reports the rows from it on apart;
+    the held-out rows do not change the verdict."""
+    rng = random.Random(129)
+    for i in range(30):
+        p, t = gen.returns_file(rng, str(tmp_path), i, freq=rng.choice(["weekdays", "weekly"]),
+                                n=rng.randrange(200, 500))
+        ds = t["dates"]
+        cut = ds[rng.randrange(40, len(ds) - 5)]
+        code, rep, err = _json([p, "--trials", "5", "--holdout-from", cut.isoformat()])
+        assert code == 0, err
+        s = load_csv(p)
+        k = next(j for j, d in enumerate(s.dates) if d >= cut)
+        alone = run_battery(Series(s.values[:k], s.dates[:k], s.label, s.kind, s.periods_per_year, unit=s.unit),
+                            trials=5, n_boot=100)
+        assert rep["verdict"] == alone.verdict and rep["n_obs"] == k
+        assert rep["holdout"]["n_obs"] == len(s.values) - k
+        assert rep["holdout"]["annual_sharpe"] == pytest.approx(st.sharpe(s.values[k:]) * s.periods_per_year ** 0.5,
+                                                              abs=1e-5)
+        code, out, err = gen.run_cli([p, "--trials", "5", "--n-boot", "100", "--holdout-from", "1990-01-01"])
+        assert code == 2 and "no rows on one side" in err
+
+
+def test_claim_trades_are_counted_and_few_get_a_warning(tmp_path):
+    """In a trade list the report counts the trades; fewer than 100 get a warning, which does not change
+    the verdict."""
+    rng = random.Random(130)
+    for i in range(30):
+        n = rng.randrange(40, 260)
+        p, t = gen.trades_file(rng, str(tmp_path), i, n_trades=n)
+        args = [p, "--trials", "3"] + ([] if t["typed"] else ["--kind", "trades"])
+        code, rep, err = _json(args)
+        if code != 0:
+            assert "too few" in err
+            continue
+        assert rep["n_trades"] == n
+        warned = any("trades. Fewer than 100" in x for x in rep["notes"])
+        assert warned == (n < 100)
+        s = load_csv(p, kind="trades")
+        bare = run_battery(replace(s, trades_per_period=None), trials=3, n_boot=100)
+        assert bare.verdict == rep["verdict"]
+
+
 # ---------------------------------------------------------------- the documents -------------
 
 def test_claim_readme_thresholds_match_the_code():
@@ -610,7 +675,10 @@ def test_claim_no_hand_typed_rates():
     """Outside the generated blocks, the README, SKILL.md, AGENTS.md and CHANGELOG.md type no rate."""
     allowed = {"5%", "95%", "90%", "0.5%", "1%", "0.1%", "0.4%", "12.5%", "0.2%", "3%", "1 to 3%", "1 to 5%"}
     for name in ("README.md", os.path.join("skills", "is-it-luck", "SKILL.md"), "AGENTS.md", "CHANGELOG.md"):
-        found = set(re.findall(r"\d+(?:\.\d+)?%", _prose(name)))
+        text = _prose(name)
+        # A figure measured by a reviewer may be quoted only in a sentence that says so.
+        text = "\n".join(ln for ln in re.split(r"(?<=\.)\s+", text) if "measured by the round-5" not in ln)
+        found = set(re.findall(r"\d+(?:\.\d+)?%", text))
         found = {f for f in found if f not in allowed}
         assert not found, (name, found)
 
@@ -685,6 +753,10 @@ CLAIMS = {
     "ignored the other numeric columns": test_claim_index_columns_are_ignored,
     "Ignored column": test_claim_index_columns_are_ignored,
     "for the whole column": test_claim_date_order_is_decided_once_or_stops,
+    "it stops and asks which column or\noption to use instead of guessing": test_claim_nothing_is_guessed,
+    "the rows from DATE on are reported apart": test_claim_holdout_does_not_vote,
+    "none, because the Sharpe is not above zero": test_claim_min_track_record_matches_the_paper,
+    "the trade count are information: they do not vote": test_claim_trades_are_counted_and_few_get_a_warning,
     "Shown for the range only": test_claim_pbo_and_bootstrap_do_not_vote,
     "--strategy only applies to a file of variants": "test_bad_options_are_refused",
     "too short to say anything": test_claim_short_histories_are_refused,
@@ -737,6 +809,9 @@ NOT_CLAIMS = {
     "data the strategy has never seen": "advice",
     "If the user only has a cumulative": "instruction to the agent",
     "the results of every variant": "description of accepted inputs",
+    "With a file of every variant, those bootstrap tests": "description of tests the tool does not have",
+    "ignores the number of tries": "states a limit of the minimum track record",
+    "Assumes independent periods and ignores N": "states a limit of the minimum track record",
 }
 
 

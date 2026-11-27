@@ -11,6 +11,11 @@ you tried) and the number of variants you say you tried, and answers in plain wo
 - **DID NOT FAIL THESE CHECKS**: the result passed the checks listed in the report, and nothing
   more. It is not a sign of an edge on its own, and the report always lists what was not tested.
 
+**It is for prepared files**: a date and the net result of each period or trade (after costs, no
+deposits), one column. It is not a reader of raw broker exports: when a file holds anything else (more
+numeric columns, cost columns, cash rows, unclear numbers or dates), it stops and asks which column or
+option to use instead of guessing.
+
 It ships as a **Claude Code skill** (your own Claude runs it when you ask "is this real?") and as a
 small Python package with **no dependencies**. MIT licensed.
 
@@ -77,6 +82,12 @@ of N tries that had no edge?
 - **Short histories have little power**: real but modest edges on one or two years often get
   NOT DISTINGUISHABLE FROM LUCK or CAN'T TELL (rows "edge").
 - **One-sided.** It asks whether the average period made money.
+- **No White's Reality Check or Hansen SPA.** With a file of every variant, those bootstrap tests use the
+  joint behaviour of the variants and can detect a real edge that the deflated Sharpe and Bonferroni bar
+  miss. In a simulation by the round-5 blind reviewer (not reproduced here; measured by the round-5
+  reviewer), with 20 correlated variants and one real edge of annual Sharpe 1.5, the Reality Check
+  rejected at 5% in 61.5% to 80.5% of worlds while this tool said DID NOT FAIL in 9.5% to 25%. This
+  costs power, not false passes.
 - Normal quantiles are used, not Student t; on 30 periods this makes the single-test bar slightly
   lower than a t-based one. No risk-free rate is subtracted.
 
@@ -133,6 +144,9 @@ e[t] / e[t-1] − 1; one with a value of zero or below stops unless you pass `--
 | **Two halves** | Did both halves of the history make money? | yes | Heuristic |
 | **Overfitting of the selection (CSCV / PBO)** | With every variant's returns (`--kind wide`, 10 or more): does picking the in-sample winner help out of sample? This grades the choice among variants, not the strategy. | no | Bailey, Borwein, López de Prado & Zhu (2017) |
 | **Bootstrap range** | How wide is the plausible Sharpe range when periods (or blocks) are resampled? | no | Efron (1979); Politis & Romano (1992) |
+| **Minimum track record** | At this Sharpe, skew and kurtosis, how many periods give 95% confidence that the Sharpe is above zero? Assumes independent periods and ignores N, so it is a floor. | no | Bailey & López de Prado (2012), eq. 13; the tests reproduce the paper's two worked examples |
+| **Held-out period** (`--holdout-from DATE`) | The checks run on the rows before DATE; the rows from DATE on are reported apart (Sharpe, t, periods). | no | — |
+| **Trade count** (trade lists) | How many trades are behind the days? Fewer than 100 get a warning. | no | — |
 
 The t-stat and deflated Sharpe use an effective sample size corrected for serial correlation: AR(1)
 prewhitening (Andrews & Monahan 1992) when lag-1 is beyond two standard errors, a Newey-West Bartlett
@@ -197,7 +211,7 @@ copied from a run by `tools/render_docs.py`, cut after the checks:
 <!-- example:start -->
 ```
 IS IT LUCK?  examples/lucky_trades.csv
-Series: Profit USD · 670 days (2022-01-05 -> 2023-11-05) · 365 per year
+Series: Profit USD · 670 days (2022-01-05 -> 2023-11-05) · 320 trades · 365 per year
 Annual Sharpe 0.83 · variants tried: 30
 
 VERDICT: NOT DISTINGUISHABLE FROM LUCK
@@ -225,6 +239,7 @@ With 30 tries, this result is within what the best of that many strategies with 
 | `--periods-per-year` | Needed when there is no date column; otherwise read from the dates. |
 | `--strategy COL` | With `--kind wide`, the variant you chose. Required with fewer than 10 variants; otherwise the best by Sharpe is tested. |
 | `--equity-as-pnl` | Treat an equity column as currency changes instead of percent returns. |
+| `--holdout-from DATE` | Check the rows before DATE and report the rows from DATE on apart (information, does not vote). |
 | `--n-boot`, `--seed` | Bootstrap draws (5,000) and seed (7) for the range, which does not vote. |
 | `--json` | Machine-readable report. |
 
