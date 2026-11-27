@@ -1,23 +1,31 @@
 """How often is the verdict wrong? Simulate many synthetic worlds.
 
 Most scenarios build N strategies, test the best one (by Sharpe) and declare N tries. In
-"noise" scenarios nothing has an edge, so CLEARED THE BAR is a false all-clear. In "edge"
-scenarios one strategy (or, for plateaus, all of them) has a real edge. REFUSED counts files
-the tool would not analyse (levels, signals). Other scenarios are described in their label.
+zero-edge scenarios nothing has an edge, so DID NOT FAIL THESE CHECKS is a false pass. In
+"edge" scenarios one strategy (or, for plateaus, all of them) has a real edge. REFUSED counts
+files the tool would not analyse. Every world has its own seed, so rows are reproducible and
+can run in parallel.
 
-    python3 benchmarks/calibration.py 400 200     # the table in the README (about an hour)
+    python3 benchmarks/calibration.py 400 200     # the table in the README (minutes on 8+ cores)
+
+Writes benchmarks/calibration-result.json (read by tools/render_docs.py) and prints a table.
 """
+import csv
+import datetime as dt
+import json
 import math
+import multiprocessing as mp
 import os
 import random
 import sys
+import tempfile
 import time
 from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "is-it-luck", "scripts"))
 
-from isitluck.battery import CLEARED, NOT_CLEARED, UNSURE, run_battery  # noqa: E402
-from isitluck.loader import Series  # noqa: E402
+from isitluck.battery import LUCK, SURVIVED, UNSURE, run_battery  # noqa: E402
+from isitluck.loader import LoadError, Series, load_csv  # noqa: E402
 from isitluck.stats import sharpe  # noqa: E402
 
 VOL = 0.01
@@ -162,17 +170,82 @@ def noise(days, phi=0.0, mu_first=0.0, n=20):
     return lambda r: best_of([path(r, days, mu_first if i == 0 else 0.0, phi) for i in range(n)])
 
 
+def sampled(n, vol, ppy, unit, phi=0.0, tries=20):
+    """Best of `tries` zero-edge series sampled weekly or monthly (vol per period)."""
+    def gen(r):
+        cols = []
+        for _ in range(tries):
+            prev, out = 0.0, []
+            for _ in range(n):
+                prev = phi * prev + r.gauss(0, vol * math.sqrt(1 - phi * phi))
+                out.append(prev)
+            cols.append(out)
+        return best_of(cols, ppy=ppy, unit=unit)
+    return gen
+
+
+def _dates(n, step):
+    d, out = dt.date(2010, 1, 4), []
+    while len(out) < n:
+        if step == "weekday":
+            if d.weekday() < 5:
+                out.append(d)
+            d += dt.timedelta(days=1)
+        else:
+            out.append(d)
+            d = dt.date(d.year + (d.month == 12), d.month % 12 + 1, 28) if step == "month" else d + dt.timedelta(7)
+    return out
+
+
+def via_reader(kind):
+    """Write the best of 20 zero-edge strategies to a CSV the way a user would export it, and load
+    it with the file reader (date order, frequency and trade-list rules included)."""
+    def gen(r):
+        fd, name = tempfile.mkstemp(suffix=".csv")
+        os.close(fd)
+        try:
+            with open(name, "w", newline="") as fh:
+                w = csv.writer(fh, delimiter=";" if kind == "monthly-eu" else ",")
+                if kind == "monthly-eu":
+                    best = max(([r.gauss(0, 0.04) for _ in range(120)] for _ in range(20)), key=sharpe)
+                    w.writerow(["Fecha", "Rendimiento"])
+                    for d, v in zip(_dates(120, "month"), best):
+                        w.writerow([d.strftime("%d/%m/%Y"), f"{v:.6f}".replace(".", ",")])
+                else:
+                    _write_trades(w, r)
+            return load_csv(name) if kind == "monthly-eu" else load_csv(name, kind="trades")
+        finally:
+            os.unlink(name)
+    return gen
+
+
+def _write_trades(w, r):
+    """400 zero-mean trades (best of 20 by Sharpe) on irregular exit dates."""
+    trades = max(([r.gauss(0, 50) for _ in range(400)] for _ in range(20)), key=sharpe)
+    w.writerow(["Ticket", "Close Time", "Profit"])
+    d = dt.date(2021, 1, 4)
+    for i, v in enumerate(trades):
+        d += dt.timedelta(days=r.choice((0, 1, 1, 2, 3)))
+        w.writerow([i + 1, d.isoformat(), f"{v:.2f}"])
+
+
 B20 = lambda make: (lambda r: best_of([make(r) for _ in range(20)]))  # noqa: E731
 ONE = lambda make: (lambda r: best_of([make(r)]))  # noqa: E731
 
 # label, generator, declared N, slow (use the smaller number of worlds)
 SCENARIOS = [
-    # independent noise
+    # independent noise (daily unless the label says otherwise)
     ("noise, iid, 1000 days", noise(1000), 20, False),
     ("noise, iid, 250 days", noise(250), 20, False),
     ("noise, iid, 1000 days, one series", ONE(lambda r: path(r, 1000, 0.0, 0.0)), 1, False),
     ("noise, GARCH(1,1), 1000 days", B20(lambda r: garch(r, 1000)), 20, False),
     ("noise, Student t(3), 1000 days", B20(lambda r: student_t3(r, 1000)), 20, False),
+    ("noise, iid, 260 weeks", sampled(260, 0.02, 52.0, "week"), 20, False),
+    ("noise, iid, 120 months", sampled(120, 0.04, 12.0, "month"), 20, False),
+    ("noise, iid, 60 months, one series", sampled(60, 0.04, 12.0, "month", tries=1), 1, False),
+    ("noise, AR(1) 0.5, 120 months", sampled(120, 0.04, 12.0, "month", phi=0.5), 20, False),
+    ("CSV through the reader: monthly, dd/mm/yyyy, decimal comma", via_reader("monthly-eu"), 20, False),
+    ("CSV through the reader: trade list, irregular exit dates", via_reader("trades"), 20, False),
     # serial dependence
     ("noise, AR(1) 0.3, 1000 days", noise(1000, 0.3), 20, False),
     ("noise, AR(1) 0.5, 1000 days", noise(1000, 0.5), 20, False),
@@ -238,23 +311,46 @@ SCENARIOS = [
 ]
 
 
+POWER = ("edge ", "variants file: plateau")
+KEYS = {SURVIVED: "passed", UNSURE: "cant_tell", LUCK: "luck"}
+
+
+def zero_edge(label):
+    return not label.startswith(POWER)
+
+
+def _world(job):
+    i, k = job
+    label, gen, n, _ = SCENARIOS[i]
+    rng = random.Random(1_000_003 * (100 + i) + k)
+    try:
+        return i, KEYS[run_battery(gen(rng), trials=n, n_boot=100, seed=k).verdict]
+    except (ValueError, LoadError):
+        return i, "refused"
+
+
 def main():
     worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     slow_worlds = int(sys.argv[2]) if len(sys.argv) > 2 else 200
-    print(f"{'scenario':<52} {'N':>4} {'worlds':>6} {'CLEARED':>8} {'CANT TELL':>10} {'NOT CLEARED':>12} {'REFUSED':>8}")
-    for i, (label, gen, n, slow) in enumerate(SCENARIOS):
-        rng = random.Random(100 + i)
-        w = slow_worlds if slow else worlds
-        v = Counter()
-        t0 = time.time()
-        for k in range(w):
-            try:
-                v[run_battery(gen(rng), trials=n, n_boot=100, seed=k).verdict] += 1
-            except ValueError:
-                v["REFUSED"] += 1
-        pct = lambda key: f"{v[key] / w:.1%}"  # noqa: E731
-        print(f"{label:<52} {n:>4} {w:>6} {pct(CLEARED):>8} {pct(UNSURE):>10} {pct(NOT_CLEARED):>12} "
-              f"{pct('REFUSED'):>8}   [{time.time() - t0:.0f}s]", flush=True)
+    jobs = [(i, k) for i, s in enumerate(SCENARIOS) for k in range(slow_worlds if s[3] else worlds)]
+    t0 = time.time()
+    counts = [Counter() for _ in SCENARIOS]
+    with mp.Pool() as pool:
+        for i, key in pool.imap_unordered(_world, jobs, chunksize=8):
+            counts[i][key] += 1
+    rows = []
+    print(f"{'scenario':<62} {'N':>4} {'worlds':>6} {'PASSED':>7} {'CANT':>6} {'LUCK':>6} {'REFUSED':>8}")
+    for (label, _, n, _), c in zip(SCENARIOS, counts):
+        w = sum(c.values())
+        rates = {k: c[k] / w for k in ("passed", "cant_tell", "luck", "refused")}
+        rows.append({"label": label, "trials": n, "worlds": w, "zero_edge": zero_edge(label), **rates})
+        print(f"{label:<62} {n:>4} {w:>6} {rates['passed']:>7.1%} {rates['cant_tell']:>6.1%} "
+              f"{rates['luck']:>6.1%} {rates['refused']:>8.1%}")
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration-result.json")
+    with open(out, "w") as fh:
+        json.dump({"worlds": worlds, "slow_worlds": slow_worlds, "rows": rows}, fh, indent=1)
+        fh.write("\n")
+    print(f"[{time.time() - t0:.0f}s] wrote {out}")
 
 
 if __name__ == "__main__":

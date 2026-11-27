@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "is-it-luck"
 version = "0.1.0"
-description = "Say in plain words whether a backtest result clears the bar for luck, given how many variants were tried."
+description = "Say in plain words whether a backtest result can be told apart from luck, given how many variants were tried."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"

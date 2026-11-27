@@ -112,7 +112,7 @@ def test_load_trade_export_keeps_exits_and_fills_days(tmp_path):
 
 
 def test_load_wide_picks_best_variant():
-    s = load_csv(os.path.join(EX, "noise_50_variants.csv"))
+    s = load_csv(os.path.join(EX, "noise_50_variants.csv"), kind="wide")
     assert s.kind == "wide" and len(s.variants) == 50
     assert s.label == max(s.variants, key=lambda k: st.sharpe(s.variants[k]))
 
@@ -142,28 +142,28 @@ def _series(vals, ppy=252.0):
 
 
 def test_best_of_noise_does_not_clear():
-    s = load_csv(os.path.join(EX, "noise_50_variants.csv"))
+    s = load_csv(os.path.join(EX, "noise_50_variants.csv"), kind="wide")
     r = run_battery(s, n_boot=300)
-    assert r.verdict == "DID NOT CLEAR THE BAR"
+    assert r.verdict == "NOT DISTINGUISHABLE FROM LUCK"
 
 
 def test_steady_edge_clears_with_few_tries():
     s = load_csv(os.path.join(EX, "steady_edge.csv"))
     r = run_battery(s, trials=10, n_boot=500)
-    assert r.verdict == "CLEARED THE BAR"
+    assert r.verdict == "DID NOT FAIL THESE CHECKS"
 
 
 def test_jackpot_trades_do_not_clear():
     s = load_csv(os.path.join(EX, "lucky_trades.csv"))
     r = run_battery(s, trials=10, n_boot=300)
-    assert r.verdict == "DID NOT CLEAR THE BAR"
+    assert r.verdict == "NOT DISTINGUISHABLE FROM LUCK"
     assert {c.key: c.grade for c in r.checks}["top_days"] == "FAIL"
 
 
 def test_undeclared_trials_never_gives_all_clear():
     rng = random.Random(1)
     r = run_battery(_series(rng.gauss(0.002, 0.01) for _ in range(1500)), n_boot=300)
-    assert r.verdict != "CLEARED THE BAR"
+    assert r.verdict != "DID NOT FAIL THESE CHECKS"
     assert not r.trials_declared
 
 
@@ -175,7 +175,7 @@ def test_more_trials_lower_the_deflated_sharpe():
 
 
 def test_trials_below_variant_count_rejected():
-    s = load_csv(os.path.join(EX, "noise_50_variants.csv"))
+    s = load_csv(os.path.join(EX, "noise_50_variants.csv"), kind="wide")
     with pytest.raises(ValueError):
         run_battery(s, trials=5, n_boot=100)
 
@@ -185,18 +185,6 @@ def test_short_or_flat_series_rejected():
         run_battery(_series([0.01] * 10))
     with pytest.raises(ValueError):
         run_battery(_series([0.0] * 100))
-
-
-def test_live_fraction_shrinks_sharpe():
-    s = load_csv(os.path.join(EX, "steady_edge.csv"))
-    r = run_battery(s, trials=20, n_boot=300, live_fraction=0.5)
-    assert r.live["annual_sharpe"] == pytest.approx(r.annual_sharpe / 2, rel=1e-6)
-
-
-def test_block_bootstrap_runs():
-    s = load_csv(os.path.join(EX, "steady_edge.csv"))
-    r = run_battery(s, trials=20, n_boot=200, block=20)
-    assert next(c for c in r.checks if c.key == "bootstrap").details["block"] == 20
 
 
 def test_results_are_reproducible():
@@ -214,16 +202,16 @@ def _cli(*args):
 
 def test_cli_text_and_json():
     out = _cli(os.path.join(EX, "steady_edge.csv"), "--trials", "10", "--n-boot", "300")
-    assert out.returncode == 0 and "VERDICT: CLEARED THE BAR" in out.stdout
+    assert out.returncode == 0 and "VERDICT: DID NOT FAIL THESE CHECKS" in out.stdout
     js = _cli(os.path.join(EX, "lucky_trades.csv"), "--trials", "10", "--n-boot", "300", "--json")
     data = json.loads(js.stdout)
-    assert data["verdict"] == "DID NOT CLEAR THE BAR" and len(data["checks"]) == 6
+    assert data["verdict"] == "NOT DISTINGUISHABLE FROM LUCK" and len(data["checks"]) == 6
 
 
 def test_cli_errors_are_clean():
     out = _cli(os.path.join(EX, "does_not_exist.csv"))
     assert out.returncode == 2 and "error:" in out.stderr and "Traceback" not in out.stderr
-    out = _cli(os.path.join(EX, "steady_edge.csv"), "--live-fraction", "2")
+    out = _cli(os.path.join(EX, "steady_edge.csv"), "--periods-per-year", "0")
     assert out.returncode == 2
 
 
@@ -276,7 +264,7 @@ def test_monthly_data_annualized_monthly(tmp_path):
     r = run_battery(s, trials=1, n_boot=200)
     assert r.annual_sharpe == pytest.approx(st.sharpe(s.values) * math.sqrt(12))
     assert r.annual_sharpe < 2.5                 # was ~4.4-4.8 when annualized as daily
-    assert "month" in r.checks[3].title
+    assert "month" in r.checks[2].title
 
 
 def test_compounding_equity_curve_uses_returns(tmp_path):
@@ -304,7 +292,7 @@ def test_pbo_plateau_of_good_variants_is_not_called_overfit():
     r = run_battery(s, trials=20, n_boot=200)
     pbo = next(c for c in r.checks if c.key == "overfitting_pbo")
     assert pbo.grade != "FAIL"
-    assert r.verdict != "DID NOT CLEAR THE BAR"
+    assert r.verdict != "NOT DISTINGUISHABLE FROM LUCK"
 
 
 def test_periods_needed_is_where_dsr_reaches_95():
@@ -421,7 +409,7 @@ def test_pandas_index_column_is_ignored(tmp_path):
     lines = [",date," + ",".join(f"v{i}" for i in range(12))]
     for k, d in enumerate(days):
         lines.append(f"{k},{d.isoformat()}," + ",".join(f"{rng.gauss(0, 0.01):.6f}" for _ in range(12)))
-    s = load_csv(_write(tmp_path, "pd.csv", "\n".join(lines) + "\n"))
+    s = load_csv(_write(tmp_path, "pd.csv", "\n".join(lines) + "\n"), kind="wide")
     assert len(s.variants) == 12 and "" not in s.variants
     assert any("index" in n for n in s.notes)
 
@@ -430,7 +418,7 @@ def test_absurd_sharpe_caps_verdict():
     rng = random.Random(16)
     r = run_battery(_series(abs(rng.gauss(0.01, 0.002)) * (1 if i % 2 else 0.9) for i in range(500)),
                     trials=1, n_boot=100)
-    assert r.verdict == "CAN'T TELL YET"
+    assert r.verdict == "CAN'T TELL"
     assert any("far outside" in n for n in r.notes)
 
 
@@ -443,14 +431,17 @@ def test_date_column_found_by_content(tmp_path):
     assert s.dates == days and s.periods_per_year == 252
 
 
-def test_trade_list_with_unique_irregular_dates_is_read_as_trades(tmp_path):
+def test_irregular_dates_stop_unless_kind_trades(tmp_path):
     import datetime as dt
     rng = random.Random(18)
     t, lines = dt.date(2021, 1, 4), ["exit_date,pnl"]
     for _ in range(250):
         t += dt.timedelta(days=rng.randint(1, 8))
         lines.append(f"{t.isoformat()},{rng.gauss(5, 60):.2f}")
-    s = load_csv(_write(tmp_path, "t.csv", "\n".join(lines) + "\n"))
+    p = _write(tmp_path, "t.csv", "\n".join(lines) + "\n")
+    with pytest.raises(LoadError, match="--kind trades"):
+        load_csv(p)
+    s = load_csv(p, kind="trades")
     assert s.kind == "trades" and s.unit == "day"
 
 
@@ -507,7 +498,7 @@ def test_more_clean_errors(tmp_path):
 def test_single_try_wording():
     rng = random.Random(23)
     r = run_battery(_series(rng.gauss(0, 0.01) for _ in range(500)), trials=1, n_boot=100)
-    assert r.verdict == "DID NOT CLEAR THE BAR"
+    assert r.verdict == "NOT DISTINGUISHABLE FROM LUCK"
     assert "best of that many" not in r.verdict_plain and "single strategy" in r.verdict_plain
 
 
@@ -527,16 +518,16 @@ def test_small_wide_file_requires_naming_the_column(tmp_path, h1, h2):
     with pytest.raises(LoadError, match="--value-col"):
         load_csv(p)
     assert load_csv(p, value_col=h1).label == h1
-    s = load_csv(p, strategy=h1)
+    s = load_csv(p, kind="wide", strategy=h1)
     assert s.label == h1 and s.named_pick is True
     r = run_battery(s, n_boot=100)
-    assert r.verdict != "CLEARED THE BAR"                    # tries not declared
+    assert r.verdict != "DID NOT FAIL THESE CHECKS"                    # tries not declared
     assert {c.key: c.grade for c in r.checks}["overfitting_pbo"] == "N/A"
 
 
 def test_benchmark_names_are_flagged_in_several_languages(tmp_path):
     for h in ("buy_hold", "indice", "mercado"):
-        notes = load_csv(_two_col(tmp_path, "mine", h), strategy="mine").notes
+        notes = load_csv(_two_col(tmp_path, "mine", h), kind="wide", strategy="mine").notes
         assert any("benchmark" in n and h in n for n in notes)
 
 
@@ -548,7 +539,7 @@ def test_named_pick_is_false_when_the_tool_picks():
         fh.write("date," + ",".join(cols) + "\n")
         for i, d in enumerate(_weekdays(300)):
             fh.write(d.isoformat() + "," + ",".join(f"{cols[c][i]:.6f}" for c in cols) + "\n")
-    assert load_csv(fh.name).named_pick is False
+    assert load_csv(fh.name, kind="wide").named_pick is False
 
 
 def _running_total(n, seed, start_at_zero=True, sd=0.04):
@@ -645,7 +636,7 @@ def test_slow_dependence_never_gets_an_all_clear(tmp_path):
         w, r = 63, random.Random(seed)
         z = [r.gauss(0, 0.01) for _ in range(1000 + w)]
         x = [sum(z[i:i + w]) / w + r.gauss(0, 0.01 / w ** .5 * 3) for i in range(1000)]
-        cleared += run_battery(_series(x), trials=1, n_boot=100).verdict == "CLEARED THE BAR"
+        cleared += run_battery(_series(x), trials=1, n_boot=100).verdict == "DID NOT FAIL THESE CHECKS"
     assert cleared <= 2
 
 
@@ -680,13 +671,15 @@ def test_five_trades_are_too_few(tmp_path):
     assert out.returncode == 2 and "too few" in out.stderr
 
 
-def test_several_result_columns_are_read_as_variants(tmp_path):
+def test_several_result_columns_stop_unless_named_or_wide(tmp_path):
     rng = random.Random(32)
     days = _weekdays(300)
     head = ",".join(f"pnl_{i}" for i in range(1, 13))
     p = _write(tmp_path, "pw.csv", "date," + head + "\n" + "".join(
         d.isoformat() + "," + ",".join(f"{rng.gauss(0, 1):.4f}" for _ in range(12)) + "\n" for d in days))
-    s = load_csv(p)
+    with pytest.raises(LoadError, match="--kind wide"):
+        load_csv(p)
+    s = load_csv(p, kind="wide")
     assert s.kind == "wide" and len(s.variants) == 12
 
 
@@ -708,8 +701,8 @@ def test_two_digit_year_with_dashes_is_ambiguous(tmp_path):
 
 def test_bad_options_are_refused():
     good = os.path.join(EX, "steady_edge.csv")
-    for args in (["--block", "0"], ["--block", "-5"], ["--top-k", "-1"], ["--top-k", "2000"], ["--blocks", "3"],
-                 ["--periods-per-year", "0.001"], ["--strategy", "x"]):
+    for args in (["--block", "0"], ["--top-k", "2"], ["--n-boot", "5"], ["--trials", "0"],
+                 ["--periods-per-year", "0.001"], ["--strategy", "x"], ["--kind", "nope"]):
         out = _cli(good, "--trials", "3", "--n-boot", "100", *args)
         assert out.returncode == 2 and out.stderr.startswith("error:"), args
 
@@ -723,5 +716,5 @@ def test_close_date_preferred_over_open_date(tmp_path):
 
 
 def test_sp500_column_flagged(tmp_path):
-    notes = load_csv(_two_col(tmp_path, "my_strategy", "SP500 TR"), strategy="my_strategy").notes
+    notes = load_csv(_two_col(tmp_path, "my_strategy", "SP500 TR"), kind="wide", strategy="my_strategy").notes
     assert any("benchmark" in n and "SP500 TR" in n for n in notes)

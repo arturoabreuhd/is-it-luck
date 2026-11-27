@@ -1,31 +1,29 @@
-"""The battery: six checks, each graded PASS / WARN / FAIL / N/A, and a verdict.
+"""The battery: four checks that vote, two shown for information, and a verdict.
 
 Thresholds live in ``THRESHOLDS``. DSR >= 0.95 and the 5% family-wise level are
 the conventional choices of the cited papers; the rest are this tool's own
 judgment calls (see the README). Changing one is a new version of the tool.
 
-Verdict rules (the verdict says whether the result cleared a bar, not what the
-probability of luck is - the tool has no prior to compute that):
+The verdict is asymmetric. Only the negative answer is a strong statement:
 
-* DID NOT CLEAR THE BAR - a core check fails (deflated Sharpe < 0.5, t-stat
-  below the single-test 5% level, or PBO >= 0.5 together with a losing
-  out-of-sample pick), or none of the core checks that ran passes.
-* CLEARED THE BAR - every core check that ran passes, neither robustness check
-  (best periods, halves) fails, at most one of them warns, and the number of
-  tries was declared with --trials.
-* CAN'T TELL YET - everything else.
+* NOT DISTINGUISHABLE FROM LUCK - a luck check fails (deflated Sharpe < 0.5 or
+  t-stat below the single-test 5% level), or neither luck check passes. The
+  result is within what the best of N tries with no edge shows.
+* DID NOT FAIL THESE CHECKS - both luck checks pass, neither robustness check
+  (best periods, halves) fails, at most one warns, --trials was given, the
+  Sharpe is plausible and no slow dependence was detected. It says only that;
+  every report also lists what was not tested.
+* CAN'T TELL - everything else.
 
-The bootstrap row is shown for its range but does not vote: grading it would
-repeat the t-test.
+The overfitting test (CSCV / PBO) and the bootstrap range are shown and do not vote.
 
 Serial correlation: t-stat and deflated Sharpe use an effective number of
 periods T / f, where f is the long-run variance inflation of the mean (AR(1)
-prewhitening + Newey-West Bartlett), floored at 1.
+prewhitening + Newey-West Bartlett + variance ratios), floored at 1.
 
 Guards: a series that looks like levels (lag-1 > 0.9 with no change of sign, or
 lag-1 > 0.5 with a unit root by Dickey-Fuller) is refused, and so is a column holding only -1, 0
-and 1 (a position or signal); an annual Sharpe above 10 caps the verdict at
-CAN'T TELL YET.
+and 1 (a position or signal).
 """
 from __future__ import annotations
 
@@ -42,9 +40,7 @@ THRESHOLDS = {
     "family_alpha": 0.05,          # family-wise error rate across all variants tried (convention)
     "dsr_pass": 0.95,              # deflated Sharpe (convention in Bailey & Lopez de Prado)
     "dsr_warn": 0.50,              # own choice
-    "pbo_pass": 0.20,              # own choice: the paper gives no pass line
-    "pbo_fail": 0.50,              # own choice: counts only if the pick also loses out of sample
-    "pbo_min_variants": 10,        # own choice: below this the ranks are too coarse
+    "pbo_min_variants": 10,        # own choice: below this PBO is not shown
     "top_k_max": 5,                # best periods removed: about 1 per 300, at most 5
     "top_k_per": 300,
     "top_k_sharpe_keep": 0.5,      # own choice: PASS if Sharpe without them keeps >= half
@@ -52,18 +48,33 @@ THRESHOLDS = {
     "warn_t": 1.645,               # one-sided 5% for a single test
     "level_lag1": 0.9,             # lag-1 above this and no change of sign: levels (a price)
     "unit_root_lag1": 0.5,         # lag-1 above this and a unit root (Dickey-Fuller): a running total
-    "absurd_annual_sharpe": 10.0,  # above this the verdict is capped at CAN'T TELL YET
+    "absurd_annual_sharpe": 10.0,  # above this the verdict is capped at CAN'T TELL
     "dependence_z": 2.5,           # own choice: residual variance-ratio z above this caps the verdict
     "min_nonzero_periods": 30,     # periods with a result (trades or non-zero returns)
 }
 
 PASS, WARN, FAIL, NA, INFO = "PASS", "WARN", "FAIL", "N/A", "INFO"
-CORE = ("deflated_sharpe", "multiple_testing", "overfitting_pbo")
+CORE = ("deflated_sharpe", "multiple_testing")
 ROBUST = ("top_days", "halves")
 
-CLEARED = "CLEARED THE BAR"
-NOT_CLEARED = "DID NOT CLEAR THE BAR"
-UNSURE = "CAN'T TELL YET"
+LUCK = "NOT DISTINGUISHABLE FROM LUCK"
+UNSURE = "CAN'T TELL"
+SURVIVED = "DID NOT FAIL THESE CHECKS"
+VERDICTS = (LUCK, UNSURE, SURVIVED)   # from strongest negative to the weak positive
+
+NOT_TESTED = [
+    "How the backtest was built: rules, code, costs, slippage, fills, look-ahead or survivorship. "
+    "The tool only sees the results.",
+    "Tries you did not count. N is your number; a smaller N makes every luck check kinder.",
+    "Losses that are not in this history. Strategies that win small and lose rarely but big "
+    "(option selling, martingale, grid) look good until the loss comes.",
+    "Whether it beats the market. The null is a zero mean, so plain market exposure counts as an edge; "
+    "give strategy minus benchmark to test that.",
+    "Slow swings or regimes in the mean. Over one history they cannot be told from an edge that "
+    "existed in that period.",
+    "Deposits or withdrawals inside an equity curve. They are read as returns.",
+    "The future. One history is not out-of-sample evidence.",
+]
 
 
 @dataclass
@@ -93,9 +104,8 @@ class Report:
     verdict: str
     verdict_plain: str
     checks: List[Check]
-    live: Optional[Dict[str, object]]
     notes: List[str]
-    caveats: List[str]
+    not_tested: List[str]
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)
@@ -129,11 +139,6 @@ def check_deflated_sharpe(x, ppy, trials, variants, t_eff, unit) -> Check:
                       "so the noise spread is kept")
     n_int = max(2, int(round(t_eff)))
     dsr, sr0 = st.deflated_sharpe(sr, n_int, sk, ku, trials, var_sr)
-    if measured:
-        need_eff = st.min_track_record_length(sr, sk, ku, sr0, 0.95)
-    else:
-        need_eff = st.periods_to_clear_null_bar(sr, sk, ku, trials, 0.95)
-    need = need_eff * len(x) / t_eff if need_eff is not None else None
     grade = PASS if dsr >= THRESHOLDS["dsr_pass"] else WARN if dsr >= THRESHOLDS["dsr_warn"] else FAIL
     luck_bar = _ann(sr0, ppy)
     if trials == 1:
@@ -143,19 +148,10 @@ def check_deflated_sharpe(x, ppy, trials, variants, t_eff, unit) -> Check:
         plain = (f"The best of {trials} strategies with no edge would show an annual Sharpe of about "
                  f"{luck_bar:.2f} on this much history. Yours is {_ann(sr, ppy):.2f}. Confidence "
                  f"(deflated Sharpe) that yours is more than that luck effect: {dsr:.0%}.")
-    if grade != PASS:
-        if need is None:
-            plain += " The Sharpe is not above zero, so more history at this level would not help."
-        elif measured:
-            plain += (f" Holding the measured spread of your variants fixed, about {math.ceil(need):,} "
-                      f"{_plural(unit)} at this Sharpe would reach 95% ({len(x):,} now).")
-        else:
-            plain += (f" If the Sharpe stayed where it is, about {math.ceil(need):,} {_plural(unit)} in total "
-                      f"would reach 95% ({len(x):,} now).")
     return Check("deflated_sharpe", f"Deflated Sharpe ({_tries(trials)})", grade,
                  f"DSR {dsr:.2f} (pass >= {THRESHOLDS['dsr_pass']})", plain,
                  {"dsr": dsr, "luck_bar_annual_sharpe": luck_bar, "skew": sk, "kurtosis": ku,
-                  "variance_source": source, "periods_needed_for_95": need, "effective_periods": t_eff})
+                  "variance_source": source, "effective_periods": t_eff})
 
 
 def check_multiple_testing(x, ppy, trials, t_eff) -> Check:
@@ -189,7 +185,7 @@ def check_pbo(variants, n_blocks, ppy, named_pick) -> Check:
     if not variants:
         return Check("overfitting_pbo", title, NA, "needs every variant's returns",
                      "Not run: this test needs the returns of every variant you tried, side by side "
-                     "(one column each).")
+                     "(one column each, --kind wide). It would not vote anyway.")
     if len(variants) < need:
         return Check("overfitting_pbo", title, NA, f"needs >= {need} variants",
                      f"Not run: {len(variants)} variants are too few for the ranks to mean anything "
@@ -201,25 +197,15 @@ def check_pbo(variants, n_blocks, ppy, named_pick) -> Check:
     pbo = r["pbo"]
     oos = _ann(r["median_oos_sharpe_of_pick"], ppy)
     loss = r["share_oos_loss"]
-    pick_loses = oos <= 0 or loss >= 0.5
-    if pbo < THRESHOLDS["pbo_pass"]:
-        grade = PASS
-    elif pbo >= THRESHOLDS["pbo_fail"] and pick_loses:
-        grade = FAIL
-    else:
-        grade = WARN
     plain = (f"Across {r['n_splits']:,} ways of splitting the history in two, the variant that looked best "
              f"in one half ranked at or below the median of the other half {pbo:.0%} of the time. "
              f"Out of sample, that pick had a median annual Sharpe of {oos:.2f} and lost money in "
-             f"{loss:.0%} of splits.")
-    if pbo >= THRESHOLDS["pbo_fail"] and not pick_loses:
-        plain += (" The pick still made money out of sample: your variants may simply be near-identical, "
-                  "so choosing among them added nothing. PBO grades the choice, not the strategy.")
+             f"{loss:.0%} of splits. This grades the choice among your variants, not the strategy: "
+             "near-identical variants score about 50%. Shown for information; it does not vote.")
     if named_pick:
-        plain += " (PBO measures the pick-the-best procedure, not the column you named.)"
-    return Check("overfitting_pbo", f"{title}, {r['n_variants']} variants", grade,
-                 f"PBO {pbo:.2f} (pass < {THRESHOLDS['pbo_pass']})", plain,
-                 dict(r, median_oos_annual_sharpe_of_pick=oos))
+        plain += " (It measures the pick-the-best procedure, not the column you named.)"
+    return Check("overfitting_pbo", f"{title}, {r['n_variants']} variants", INFO,
+                 f"PBO {pbo:.2f}", plain, dict(r, median_oos_annual_sharpe_of_pick=oos))
 
 
 def default_top_k(n: int) -> int:
@@ -304,20 +290,6 @@ def check_bootstrap(x, ppy, n_boot, block, seed, unit, auto_block) -> Check:
                  dict(r, n_boot=n_boot, block=block, seed=seed))
 
 
-def live_projection(x, ppy, fraction, n_boot, block, seed, unit) -> Dict[str, object]:
-    """Keep only ``fraction`` of the average edge (paper -> live decay), same noise."""
-    m = st.mean(x)
-    shifted = [v - (1 - fraction) * m for v in x]
-    r = bootstrap(shifted, ppy, n_boot, block, seed)
-    sr = _ann(st.sharpe(shifted), ppy)
-    plain = (f"If live trading kept {fraction:.0%} of the backtest's average edge (same {unit}-to-{unit} "
-             f"noise), the annual Sharpe would be {sr:.2f}, with a {THRESHOLDS['boot_ci']:.0%} range of "
-             f"{r['sharpe_lo']:.2f} to {r['sharpe_hi']:.2f}. This is arithmetic on your assumption, "
-             "not a forecast.")
-    return {"fraction": fraction, "annual_sharpe": sr, "annual_mean": st.mean(shifted) * ppy,
-            "bootstrap": r, "plain": plain}
-
-
 def looks_like_levels(x, lag1: float) -> bool:
     """A price, an equity curve or a running total rather than returns per period. Two shapes:
     lag-1 above 0.9 with no change of sign (a price), or lag-1 above 0.5 with a unit root that
@@ -344,8 +316,7 @@ def _refuse_non_returns(name, x, lag1, kind) -> None:
 
 
 def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000,
-                block: Optional[int] = None, seed: int = 7, n_blocks: int = 16,
-                top_k: Optional[int] = None, live_fraction: Optional[float] = None) -> Report:
+                seed: int = 7) -> Report:
     x = series.values
     ppy = series.periods_per_year
     unit = series.unit
@@ -359,10 +330,13 @@ def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000
         raise ValueError("--trials must be at least 1.")
     if n_boot < 100:
         raise ValueError("--n-boot must be at least 100.")
-    if not ppy or ppy <= 0:
-        raise ValueError("Periods per year must be a positive number.")
+    if not ppy or ppy < 1 or not math.isfinite(ppy):
+        raise ValueError("Periods per year must be a number of at least 1.")
+    if any(not math.isfinite(v) or abs(v) > 1e15 for v in x):
+        raise ValueError("The series holds values that are not finite or are beyond 1e15 in size: "
+                         "these are not returns or P&L per period.")
     if len(x) < 30:
-        raise ValueError(f"Only {len(x)} periods: too short to say anything (need at least 30).")
+        raise ValueError(f"Only {len(x)} {'period' if len(x) == 1 else 'periods'}: too short to say anything (need at least 30).")
     nonzero = sum(1 for v in x if v != 0)
     if nonzero < THRESHOLDS["min_nonzero_periods"]:
         raise ValueError(f"Only {nonzero} periods with a result (trades or non-zero returns) out of {len(x)}: "
@@ -376,105 +350,81 @@ def run_battery(series: Series, trials: Optional[int] = None, n_boot: int = 5000
     dep_flag = dep_z > THRESHOLDS["dependence_z"]
     lag1 = rho[0] if rho else 0.0
     _refuse_non_returns(series.label, x, lag1, series.kind)
-    t_eff = len(x) / f
-    auto_block = False
-    if block is None:
-        block = 1
-        if rho and rho[0] > 2 / math.sqrt(len(x)):
-            block = max(2, int(math.ceil(len(x) ** (1 / 3))))
-            auto_block = True
-    serial = {"lag1_autocorrelation": lag1, "variance_inflation": f,
-              "residual_dependence_z": dep_z, "residual_dependence_horizon": dep_h,
-              "lags": lags, "effective_periods": t_eff}
     for name, col in (variants or {}).items():
         if name != series.label and len(col) > 2:
             _refuse_non_returns(name, col, st.autocorrelations(col, 1)[0], series.kind)
-    k = top_k or default_top_k(len(x))
+    t_eff = len(x) / f
+    block, auto_block = 1, False
+    if rho and rho[0] > 2 / math.sqrt(len(x)):
+        block = max(2, int(math.ceil(len(x) ** (1 / 3))))
+        auto_block = True
+    serial = {"lag1_autocorrelation": lag1, "variance_inflation": f,
+              "residual_dependence_z": dep_z, "residual_dependence_horizon": dep_h,
+              "lags": lags, "effective_periods": t_eff}
+    k = default_top_k(len(x))
     notes = list(series.notes)
     ann_sr = _ann(st.sharpe(x), ppy)
     absurd = abs(ann_sr) > THRESHOLDS["absurd_annual_sharpe"]
     if absurd:
         notes.append(f"An annual Sharpe of {ann_sr:.1f} is far outside what real strategies show. Check that the "
-                     "column holds returns or P&L per period, not prices, levels or a running total. The "
-                     "verdict is capped at CAN'T TELL YET.")
-    if lag1 > 0.5:
-        notes.append(f"Strong serial correlation (lag-1 {lag1:+.2f}), as with overlapping or smoothed returns. "
-                     "The correction is partial: treat any all-clear with extra caution.")
-    if top_k and not 1 <= top_k <= len(x) // 10:
-        raise ValueError(f"--top-k must be between 1 and {len(x) // 10} (a tenth of the periods).")
-    if top_k:
-        notes.append(f"You set --top-k {top_k} (default here: {default_top_k(len(x))}); "
-                     "the verdict is not comparable with the default settings.")
+                     "column holds returns or P&L per period, not prices, levels or a running total.")
     if f > 1.1 and lag1 > 2 / math.sqrt(len(x)):
-        notes.append(f"Consecutive {_plural(unit)} are correlated (lag-1 {rho[0]:+.2f}). The t-stat and "
-                     f"deflated Sharpe use {t_eff:,.0f} effective {_plural(unit)} instead of {len(x):,} "
-                     "(AR(1) prewhitening + Newey-West).")
+        notes.append(f"Consecutive {_plural(unit)} are correlated (lag-1 {lag1:+.2f}). The t-stat and "
+                     f"deflated Sharpe use {t_eff:,.0f} effective {_plural(unit)} instead of {len(x):,}.")
 
     checks = [
         check_deflated_sharpe(x, ppy, trials, variants, t_eff, unit),
         check_multiple_testing(x, ppy, trials, t_eff),
-        check_pbo(variants, n_blocks, ppy, named_pick=series.named_pick),
         check_top_days(x, ppy, k, unit),
         check_halves(x, ppy, series.dates),
+        check_pbo(variants, 16, ppy, named_pick=series.named_pick),
         check_bootstrap(x, ppy, n_boot, block, seed, unit, auto_block),
     ]
     verdict, plain = _verdict(checks, trials, declared)
-    if absurd and verdict == CLEARED:
-        verdict, plain = UNSURE, ("The checks pass, but the Sharpe is implausibly high for strategy results. "
-                                  "Check the file before trusting this.")
-    if dep_flag and verdict == CLEARED:
+    if verdict == SURVIVED and absurd:
+        verdict, plain = UNSURE, (f"The luck checks pass, but an annual Sharpe of {ann_sr:.1f} is implausible "
+                                  "for strategy results. Check the file before reading anything into this.")
+    if verdict == SURVIVED and dep_flag:
         verdict, plain = UNSURE, (
-            f"The checks pass, but the returns show slow dependence that the correction does not model "
+            f"The luck checks pass, but the returns show slow dependence that the correction does not model "
             f"(variance ratio at {dep_h} {_plural(unit)}, z = {dep_z:.1f}). Slow swings in the mean can look "
-            "like an edge over one history, so the tool does not give an all-clear here.")
-    live = (live_projection(x, ppy, live_fraction, n_boot, block, seed, unit)
-            if live_fraction is not None else None)
-    caveats = [
-        "The verdict says whether the result cleared a bar for the number of tries, not the probability "
-        "that it is luck. Clearing it says nothing about costs, slippage, capacity or a changing market.",
-        "The count of tries is the weakest input. Count every variant, parameter set, market and timeframe "
-        "you looked at, including the ones you dropped. The math treats them as independent: very similar "
-        "variants make the bar too harsh, unreported ones make it too kind.",
-        "Serial correlation is corrected (AR(1) prewhitening plus Newey-West), which removes most but not "
-        "all of the effect; see the calibration in the README.",
-        "No return-based test can see a large loss that has not happened yet: strategies that win small "
-        "and lose rarely but big (option selling, martingale, grid) can clear the bar on a calm history.",
-        "No risk-free rate is subtracted; returns are taken as given.",
-    ]
+            "like an edge over one history, so the tool cannot tell.")
     return Report(
         label=series.label, n_obs=len(x), unit=unit,
         start=series.dates[0].isoformat() if series.dates else None,
         end=series.dates[-1].isoformat() if series.dates else None,
         periods_per_year=ppy, trials=trials, trials_declared=declared,
         annual_sharpe=ann_sr, annual_mean=st.mean(x) * ppy, total=sum(x),
-        serial=serial, verdict=verdict, verdict_plain=plain, checks=checks, live=live,
-        notes=notes, caveats=caveats)
+        serial=serial, verdict=verdict, verdict_plain=plain, checks=checks,
+        notes=notes, not_tested=list(NOT_TESTED))
 
 
 def _verdict(checks: List[Check], trials: int, declared: bool):
     by = {c.key: c for c in checks}
-    core_run = [by[k] for k in CORE if by[k].grade != NA]
-    core_fail = [c for c in core_run if c.grade == FAIL]
+    core = [by[k] for k in CORE]
+    core_fail = [c for c in core if c.grade == FAIL]
     robust = [by[k] for k in ROBUST]
     tries = _tries(trials)
-    if core_fail or not any(c.grade == PASS for c in core_run):
+    if core_fail or not any(c.grade == PASS for c in core):
         why = (f" (failed: {', '.join(c.title for c in core_fail)})" if core_fail
-               else " (none of the luck checks passed)")
+               else " (neither luck check passed)")
         within = ("what a single strategy with no edge can show by chance" if trials == 1 else
                   "what the best of that many strategies with no edge tends to show")
-        return (NOT_CLEARED,
-                f"With {tries}, this result is within {within}{why}. That does not prove there is no edge: a real but modest edge on this "
-                "much history often lands here too. It means this backtest alone is not evidence of one.")
-    if all(c.grade == PASS for c in core_run) and not any(c.grade == FAIL for c in robust) \
+        return (LUCK,
+                f"With {tries}, this result is within {within}{why}. This backtest alone is not evidence of an "
+                "edge. It does not prove there is none: a real but modest edge on this much history often "
+                "lands here too.")
+    if all(c.grade == PASS for c in core) and not any(c.grade == FAIL for c in robust) \
             and sum(c.grade == WARN for c in robust) <= 1:
         if not declared:
             return (UNSURE,
-                    "The checks pass, but the number of tries was not declared, so the bar may be too low. "
+                    "The luck checks pass, but the number of tries was not declared, so the bar may be too low. "
                     "Re-run with --trials set to the real number of variants you tested.")
-        return (CLEARED,
-                f"This result is hard to explain as the best of {tries} with no edge, under the tool's "
-                "assumptions (the count is honest, tries are independent). It is not evidence that it will "
-                "make money live.")
+        return (SURVIVED,
+                f"For {tries}, the result is above both luck bars, and neither robustness check (best periods, "
+                "two halves) failed. That is all it shows. It is not evidence of an edge on its own: some "
+                "shapes with no edge also get this answer (see 'Not tested' below and the README's "
+                "calibration table).")
     weak = ", ".join(c.title for c in checks if c.grade in (FAIL, WARN))
     return (UNSURE,
             f"Mixed results for {tries} ({weak}). More history, or data the strategy has never seen, "

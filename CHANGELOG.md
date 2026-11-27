@@ -2,10 +2,36 @@
 
 ## 0.1.0 (first public release)
 
-The first published version. Before release the tool went through three rounds of blind review by AI
+The first published version. Before release the tool went through four rounds of blind review by AI
 models (Claude Opus and Claude Fable), each given only the repository and asked to break it. The
-pre-release history below lists what each round found and what changed. Pre-release iterations were
-never published; their numbers (0.1 to 0.4 during development) are replaced by the round names.
+pre-release history below lists what each round found and what changed; the measured size of every
+attack is in `ATTACKS.md`. Pre-release iterations were never published.
+
+## Pre-release, redesign after review round 3
+
+Three rounds kept finding one more input that got a false all-clear. The fix was the design, not
+another patch:
+
+- **Asymmetric verdict.** The strong answer is only the negative one, NOT DISTINGUISHABLE FROM LUCK.
+  CLEARED THE BAR is gone: the positive answer is DID NOT FAIL THESE CHECKS, and every report ends
+  with the list of what was not tested. CAN'T TELL YET is now CAN'T TELL.
+- **One reading rule.** The file must settle the result column, what a row is, the date order and
+  the spacing of the rows, or an option must; otherwise the run stops and names the option. Removed
+  guesses: rows with irregular dates read as trades, several result-named columns read as variants,
+  files of 10 or more columns read as variants without `--kind wide`, files without dates assumed
+  daily, equity curves with values at or below zero switched silently to currency changes.
+- **Less surface.** PBO and the bootstrap are shown and do not vote. Removed: "how much history would
+  reach 95%", `--live-fraction`, `--top-k`, `--block`, `--blocks`, `--no-fill`.
+- **Generated figures.** Every rate in the README and in `ATTACKS.md` is written by
+  `tools/render_docs.py` from `benchmarks/calibration-result.json`, worst row first; `check.sh` fails
+  if the text differs.
+- **Claims tested on generated inputs.** `tests/test_claims.py` has one test per universal sentence of
+  the README, SKILL.md, ATTACKS.md and the report, run on generated files; a new such sentence without
+  a test fails the suite. Its fuzzing found that values near 1e300 crashed the statistics; values
+  beyond 1e15 are now refused.
+- **Calibration** runs in parallel with one seed per world and adds weekly and monthly noise,
+  monthly AR(1), and two rows that write a CSV and load it through the reader.
+- Errors from bad options are one line, like every other error.
 
 ## Pre-release, review round 3
 
@@ -13,8 +39,7 @@ never published; their numbers (0.1 to 0.4 during development) are replaced by t
   AR(1) still show a variance ratio with z above 2.5 at any of several horizons (5 to 252 periods), the
   verdict is capped at CAN'T TELL YET with the reason. Variance ratios at those horizons also raise the
   correction when they exceed what the AR(1) explains. Before, moving-average-plus-noise, mixed AR and
-  regime shapes got false all-clears in 13-73% of the reviewers' runs; the new rates for every shape are
-  in the calibration table.
+  regime shapes often got false all-clears in the reviewers' runs (sizes in `ATTACKS.md`).
 - Rows typed as cash movements (balance, deposit, withdrawal, credit) are dropped from trade lists.
 - At least 30 periods with a result are required (days filled with zero do not count); five trades over
   two months no longer get an all-clear.
@@ -28,8 +53,7 @@ never published; their numbers (0.1 to 0.4 during development) are replaced by t
 
 - Running totals are refused by shape, not by sign: lag-1 above 0.5 and a unit root that a
   Dickey-Fuller test cannot reject at about 5%. Before, a cumulative P&L that started at 0 or crossed
-  0 was analysed as returns and could clear the bar (20-30% on monthly or weekly data in the
-  reviewer's runs). The Dickey-Fuller cut-off is checked by simulation in the tests.
+  0 was analysed as returns and could clear the bar. The Dickey-Fuller cut-off is checked by simulation in the tests.
 - Columns holding only -1, 0 and 1 (a position or signal) are refused, except in trade lists
   (R-multiples).
 - Files with fewer than 10 result columns no longer get a column picked automatically: name it with
@@ -38,7 +62,7 @@ never published; their numbers (0.1 to 0.4 during development) are replaced by t
 - The content-based date detector prefers an exit column (`salida`, `exit`, `close`, `cierre`) or the
   last date column.
 - README: slow drift, under-declared tries and deposits declared with calibrated sizes; normal instead
-  of Student t quantiles stated; the 1.4% figure scoped to the shapes it was measured on.
+  of Student t quantiles stated; the lowest false-pass figure scoped to the shapes it was measured on.
 
 ## Pre-release, review round 2
 
@@ -49,8 +73,8 @@ never published; their numbers (0.1 to 0.4 during development) are replaced by t
   "best variant".
 - An annual Sharpe above 10 caps the verdict at CAN'T TELL YET with a warning to check the file.
 - Serial correlation: AR(1) prewhitening (Andrews & Monahan 1992) before the Newey-West estimate. With
-  the fixed rule alone, AR(1) noise with phi 0.9 or 21-day overlapping returns cleared the bar about 40%
-  of the time in the reviewer's runs. A warning is printed above lag-1 0.5.
+  the fixed rule alone, AR(1) noise with phi 0.9 or 21-day overlapping returns often cleared the bar
+  in the reviewer's runs. A warning is printed above lag-1 0.5.
 - The date column is also found by content (`Fecha`, `Datum`...); 2-digit years and YYYYMMDD are read;
   an unreadable date column says so and lists the supported formats.
 - Rows with unique but irregular dates are read as a trade list.

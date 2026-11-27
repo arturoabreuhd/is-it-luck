@@ -1,7 +1,7 @@
 {
   "name": "is-it-luck",
   "version": "0.1.0",
-  "description": "Says in plain words whether a backtest clears the bar for luck given how many variants were tried: deflated Sharpe, multiple-testing bar, probability of backtest overfitting (CSCV), best-periods removal, two halves and a bootstrap range.",
+  "description": "Says in plain words whether a backtest result can be told apart from luck given how many variants were tried: deflated Sharpe, multiple-testing bar, best-periods removal and two halves vote; the overfitting test (CSCV/PBO) and a bootstrap range are shown. Every report lists what was not tested.",
   "author": {
     "name": "Emergence"
   },

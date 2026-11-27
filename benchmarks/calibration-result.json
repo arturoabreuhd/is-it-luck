@@ -1,0 +1,606 @@
+{
+ "worlds": 400,
+ "slow_worlds": 200,
+ "rows": [
+  {
+   "label": "noise, iid, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.045,
+   "luck": 0.955,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, iid, 250 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0025,
+   "cant_tell": 0.0425,
+   "luck": 0.955,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, iid, 1000 days, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0275,
+   "cant_tell": 0.0,
+   "luck": 0.9725,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, GARCH(1,1), 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.005,
+   "cant_tell": 0.0425,
+   "luck": 0.9525,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, Student t(3), 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0075,
+   "cant_tell": 0.045,
+   "luck": 0.9475,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, iid, 260 weeks",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0025,
+   "cant_tell": 0.045,
+   "luck": 0.9525,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, iid, 120 months",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.01,
+   "cant_tell": 0.0375,
+   "luck": 0.9525,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, iid, 60 months, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.04,
+   "cant_tell": 0.0,
+   "luck": 0.96,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.5, 120 months",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.02,
+   "cant_tell": 0.06,
+   "luck": 0.92,
+   "refused": 0.0
+  },
+  {
+   "label": "CSV through the reader: monthly, dd/mm/yyyy, decimal comma",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0025,
+   "cant_tell": 0.045,
+   "luck": 0.9525,
+   "refused": 0.0
+  },
+  {
+   "label": "CSV through the reader: trade list, irregular exit dates",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0375,
+   "luck": 0.9625,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.3, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0075,
+   "cant_tell": 0.07,
+   "luck": 0.9225,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.5, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0075,
+   "cant_tell": 0.06,
+   "luck": 0.9325,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.7, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.005,
+   "cant_tell": 0.0525,
+   "luck": 0.9425,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.9, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0125,
+   "cant_tell": 0.055,
+   "luck": 0.9325,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.95, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0075,
+   "cant_tell": 0.15,
+   "luck": 0.8425,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, AR(1) 0.99, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.465,
+   "luck": 0.065,
+   "refused": 0.47
+  },
+  {
+   "label": "noise, 5-day overlapping, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 1.0,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, 21-day overlapping, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.005,
+   "luck": 0.995,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, 63-day overlapping, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.1875,
+   "luck": 0.58,
+   "refused": 0.2325
+  },
+  {
+   "label": "noise, 126-day overlapping, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.175,
+   "luck": 0.0525,
+   "refused": 0.7725
+  },
+  {
+   "label": "noise, 252-day overlapping, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.1575,
+   "luck": 0.005,
+   "refused": 0.8375
+  },
+  {
+   "label": "21-day moving average + equal noise",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.1,
+   "luck": 0.9,
+   "refused": 0.0
+  },
+  {
+   "label": "21-day moving average + 3x noise",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0025,
+   "cant_tell": 0.1525,
+   "luck": 0.845,
+   "refused": 0.0
+  },
+  {
+   "label": "63-day moving average + 3x noise",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.2225,
+   "luck": 0.7775,
+   "refused": 0.0
+  },
+  {
+   "label": "63-day moving average + 6x noise",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.095,
+   "cant_tell": 0.1375,
+   "luck": 0.7675,
+   "refused": 0.0
+  },
+  {
+   "label": "63-day moving average + 3x noise, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0025,
+   "cant_tell": 0.07,
+   "luck": 0.9275,
+   "refused": 0.0
+  },
+  {
+   "label": "mixed AR(1) 0.5 + 0.9 + 0.99",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0475,
+   "cant_tell": 0.6025,
+   "luck": 0.35,
+   "refused": 0.0
+  },
+  {
+   "label": "mixed AR(1) 0.5 + 0.9 + 0.99, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.01,
+   "cant_tell": 0.1525,
+   "luck": 0.8375,
+   "refused": 0.0
+  },
+  {
+   "label": "slow drift phi 0.99, 1% of variance",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.1725,
+   "cant_tell": 0.2675,
+   "luck": 0.56,
+   "refused": 0.0
+  },
+  {
+   "label": "slow drift phi 0.99, 2% of variance",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.2925,
+   "cant_tell": 0.2525,
+   "luck": 0.455,
+   "refused": 0.0
+  },
+  {
+   "label": "slow drift phi 0.95, 5% of variance",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0575,
+   "cant_tell": 0.1925,
+   "luck": 0.75,
+   "refused": 0.0
+  },
+  {
+   "label": "slow drift phi 0.90, 5% of variance",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0275,
+   "cant_tell": 0.1225,
+   "luck": 0.85,
+   "refused": 0.0
+  },
+  {
+   "label": "slow drift phi 0.99, 2%, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.1025,
+   "cant_tell": 0.0425,
+   "luck": 0.855,
+   "refused": 0.0
+  },
+  {
+   "label": "mean regimes +-0.1%/day, 0.5% daily switch",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.325,
+   "cant_tell": 0.3575,
+   "luck": 0.3175,
+   "refused": 0.0
+  },
+  {
+   "label": "mean regimes +-0.1%/day, 1% daily switch",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0825,
+   "cant_tell": 0.27,
+   "luck": 0.6475,
+   "refused": 0.0
+  },
+  {
+   "label": "mean regimes, 0.5% switch, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.1575,
+   "cant_tell": 0.0125,
+   "luck": 0.83,
+   "refused": 0.0
+  },
+  {
+   "label": "rare big loss, zero mean, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.315,
+   "cant_tell": 0.29,
+   "luck": 0.395,
+   "refused": 0.0
+  },
+  {
+   "label": "rare big loss, zero mean, 250 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.9825,
+   "cant_tell": 0.0175,
+   "luck": 0.0,
+   "refused": 0.0
+  },
+  {
+   "label": "rare big loss, zero mean, 1000 days, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0225,
+   "cant_tell": 0.1125,
+   "luck": 0.865,
+   "refused": 0.0
+  },
+  {
+   "label": "market exposure only (Sharpe 0.84), 4000 days",
+   "trials": 20,
+   "worlds": 200,
+   "zero_edge": true,
+   "passed": 0.415,
+   "cant_tell": 0.27,
+   "luck": 0.315,
+   "refused": 0.0
+  },
+  {
+   "label": "market exposure only (Sharpe 0.84), 4000 days",
+   "trials": 1,
+   "worlds": 200,
+   "zero_edge": true,
+   "passed": 0.93,
+   "cant_tell": 0.03,
+   "luck": 0.04,
+   "refused": 0.0
+  },
+  {
+   "label": "deposits 1% every 21 days, zero edge, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.4125,
+   "cant_tell": 0.0075,
+   "luck": 0.58,
+   "refused": 0.0
+  },
+  {
+   "label": "deposits 2% every 21 days, zero edge, one series",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.8925,
+   "cant_tell": 0.0,
+   "luck": 0.1075,
+   "refused": 0.0
+  },
+  {
+   "label": "deposits 1% every 21 days, zero edge",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.275,
+   "cant_tell": 0.555,
+   "luck": 0.17,
+   "refused": 0.0
+  },
+  {
+   "label": "deposits 3% every 21 days, zero edge",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 1.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, 20 tried but 1 declared",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.5875,
+   "cant_tell": 0.0125,
+   "luck": 0.4,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, 200 tried but 20 declared",
+   "trials": 20,
+   "worlds": 200,
+   "zero_edge": true,
+   "passed": 0.04,
+   "cant_tell": 0.355,
+   "luck": 0.605,
+   "refused": 0.0
+  },
+  {
+   "label": "noise, 1000 tried but 20 declared",
+   "trials": 20,
+   "worlds": 200,
+   "zero_edge": true,
+   "passed": 0.2,
+   "cant_tell": 0.68,
+   "luck": 0.12,
+   "refused": 0.0
+  },
+  {
+   "label": "running total of best of 20, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0225,
+   "luck": 0.0,
+   "refused": 0.9775
+  },
+  {
+   "label": "running total of best of 20, 120 months",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.01,
+   "cant_tell": 0.0175,
+   "luck": 0.0,
+   "refused": 0.9725
+  },
+  {
+   "label": "running total of best of 20, 260 weeks",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.015,
+   "luck": 0.0,
+   "refused": 0.985
+  },
+  {
+   "label": "price column (random walk), 60 months",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0625,
+   "luck": 0.0,
+   "refused": 0.9375
+  },
+  {
+   "label": "+1/-1 position column, 260 weeks",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.0,
+   "luck": 0.0,
+   "refused": 1.0
+  },
+  {
+   "label": "edge 1.5, iid, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": false,
+   "passed": 0.295,
+   "cant_tell": 0.3,
+   "luck": 0.405,
+   "refused": 0.0
+  },
+  {
+   "label": "edge 1.5, AR(1) 0.3, 1000 days",
+   "trials": 20,
+   "worlds": 400,
+   "zero_edge": false,
+   "passed": 0.0925,
+   "cant_tell": 0.215,
+   "luck": 0.6925,
+   "refused": 0.0
+  },
+  {
+   "label": "edge 2.0 among 100, iid, 1000 days",
+   "trials": 100,
+   "worlds": 400,
+   "zero_edge": false,
+   "passed": 0.3775,
+   "cant_tell": 0.3375,
+   "luck": 0.285,
+   "refused": 0.0
+  },
+  {
+   "label": "edge 1.0, one series, 1000 days",
+   "trials": 1,
+   "worlds": 400,
+   "zero_edge": false,
+   "passed": 0.5825,
+   "cant_tell": 0.0125,
+   "luck": 0.405,
+   "refused": 0.0
+  },
+  {
+   "label": "variants file: noise, 20 variants",
+   "trials": 20,
+   "worlds": 200,
+   "zero_edge": true,
+   "passed": 0.0,
+   "cant_tell": 0.065,
+   "luck": 0.935,
+   "refused": 0.0
+  },
+  {
+   "label": "variants file: plateau of edge 2.5",
+   "trials": 20,
+   "worlds": 200,
+   "zero_edge": false,
+   "passed": 0.925,
+   "cant_tell": 0.07,
+   "luck": 0.005,
+   "refused": 0.0
+  }
+ ]
+}
